@@ -70,6 +70,8 @@ import {s3} from "../../lib/create-s3-client";
 import { upsertContactsFromOutgoing } from "../../lib/outgoing-contacts";
 import { ingestRecipientStats } from "../../lib/recipient-stats";
 import { deleteDraft } from "../../lib/drafts/draft-service";
+import { archiveAfterSend } from "../../lib/sent-archive";
+import { ownerEmailAddresses } from "../../lib/message-payload-parser";
 import { allowedAttachmentKeys, originalUsableBy } from "../../lib/send-guards";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 // import MailComposer from "nodemailer/lib/mail-composer";
@@ -621,6 +623,14 @@ export default defineNitroPlugin(async (nitroApp) => {
 					);
 				}
 			}
+			// ss2i : un reply ou un forward accepte range le fil (archive-apres-envoi). Hors de
+			// `inserted` : le rejeu apres une copie IMAP arrivee avant est sans effet (plus de ligne
+			// Inbox, jobId stable). Le resultat de archiveAfterSend (queued / kept / ...) dit si le fil
+			// a quitte l'Inbox : point d'accroche de la relance sans reponse.
+			await step("archive", async () => {
+				const q = await getRedis();
+				await archiveAfterSend({ row, messageRowId }, { queues: q, ownAddresses: ownerEmailAddresses });
+			});
 			// ss2i : un envoi parti d'un brouillon le supprime (base, puis IMAP par le job
 			// draft:delete). Un envoi annule ou en echec le laisse en place.
 			const draftMessageId = row.payload?.draftMessageId;

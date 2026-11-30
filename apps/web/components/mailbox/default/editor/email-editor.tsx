@@ -101,6 +101,7 @@ function readForm(form: HTMLFormElement) {
 		attachments: str("attachments"),
 		includeSignature: str("includeSignature"),
 		quoteScope: str("quoteScope") || null,
+		followUpForce: str("followUpForce") || null,
 		quoteMode: str("quoteMode") || null,
 		quoteHtml: str("quoteHtml") || null,
 	};
@@ -121,6 +122,7 @@ function readForm(form: HTMLFormElement) {
 		payload.attachments,
 		payload.includeSignature,
 		payload.quoteScope,
+		payload.followUpForce,
 		payload.quoteMode,
 		payload.quoteHtml,
 	]);

@@ -46,7 +46,7 @@ import slugify from "@sindresorhus/slugify";
 import { redirect } from "next/navigation";
 import { PAGE_SIZE } from "@common/mail-client";
 import { searchFilters, SEARCH_EXCLUDED_KINDS } from "@/lib/search-scope";
-import { cancelSend, enqueueSend, sendNowPlanOf, dismissRestoresDraft, isOutboxVisible, outboxActionsOf, outboxCountOf, sendStateOf, type OutboxActions, type SendState, extractListUnsubscribe, imapDraftIdOfJob, pendingSendLive, interruptedSendOf, deleteDraftRow, DRAFT_DELETE_JOB, draftDeleteJobOptions, type SettleAction, scheduledJobOf, scheduledPendingSend, subscriptionKeyOf, draftSendStateOf, draftTimesOf, setDraftSendState, shouldMoveImap, validateScheduledAt, parseExpiry, SCHEDULED_JOB, type DraftSendState, type DraftTimes } from "@common";
+import { cancelSend, enqueueSend, sendNowPlanOf, dismissRestoresDraft, isOutboxVisible, outboxActionsOf, outboxCountOf, sendStateOf, type OutboxActions, type SendState, extractListUnsubscribe, imapDraftIdOfJob, pendingSendLive, interruptedSendOf, deleteDraftRow, DRAFT_DELETE_JOB, draftDeleteJobOptions, type SettleAction, scheduledJobOf, scheduledPendingSend, subscriptionKeyOf, draftSendStateOf, draftTimesOf, setDraftSendState, shouldMoveImap, validateScheduledAt, parseExpiry, SCHEDULED_JOB, type DraftSendState, type DraftTimes, parseFollowUpForce } from "@common";
 import { getRedis } from "@/lib/actions/get-redis";
 import { saveDraft } from "@/lib/actions/drafts";
 import { undoSendSeconds } from "@/lib/actions/undo-send";
@@ -425,6 +425,10 @@ export async function sendMail(
 	// automatiques : retires.
 	delete decodedForm.apiMessageId;
 	delete decodedForm.autoMail;
+	// Etat force du bouton « Reponse attendue ? » : « on » ou « off », sinon le champ disparait.
+	const f = parseFollowUpForce(decodedForm.followUpForce);
+	if (f) decodedForm.followUpForce = f;
+	else delete decodedForm.followUpForce;
 	if (decodedForm.originalMessageId) {
 		const orig = await assertMessageAccess(String(decodedForm.originalMessageId)).catch(() => null);
 		if (orig) {
@@ -769,6 +773,7 @@ async function restoreDraftFromRow(
 		attachments: p.attachments,
 		includeSignature: p.includeSignature,
 		quoteScope: p.quoteScope,
+		followUpForce: p.followUpForce,
 		quoteMode: p.quoteMode,
 		quoteHtml: p.quoteHtml,
 	});

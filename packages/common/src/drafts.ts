@@ -11,6 +11,7 @@ import type { AddressObjectJSON } from "@schema";
 import { and, desc, eq, isNull, notExists, sql } from "drizzle-orm";
 import { generateSnippet, upsertMailboxThreadItem } from "./mail";
 import type { QuoteMode, QuoteScope } from "./compose";
+import { type FollowUpForce, parseFollowUpForce } from "./follow-up-learn";
 import { addressObjToList } from "./mail-client";
 
 export { addressObjToList };
@@ -89,6 +90,8 @@ export type DraftMeta = {
 	includeSignature: boolean;
 	// Portee de la citation d'une reponse (cf. compose.ts) ; absente = message entier.
 	quoteScope?: QuoteScope;
+	// Etat force du bouton « Reponse attendue ? » ; absent = heuristique.
+	followUpForce?: FollowUpForce;
 	// Citation modifiee (custom + quoteHtml) ou supprimee (none) ; absent = auto.
 	quoteMode?: QuoteMode;
 	quoteHtml?: string;
@@ -201,6 +204,7 @@ export type DraftInput = {
 	attachments?: DraftAttachment[] | string | null;
 	includeSignature?: boolean | string | null;
 	quoteScope?: QuoteScope | string | null;
+	followUpForce?: string | null;
 	quoteMode?: QuoteMode | string | null;
 	quoteHtml?: string | null;
 };
@@ -390,6 +394,8 @@ export async function upsertDraftRow(input: DraftInput) {
 		input.quoteScope === "last" || input.quoteScope === "thread"
 			? input.quoteScope
 			: prevMeta?.quoteScope;
+	const followUpForce: FollowUpForce | undefined =
+		parseFollowUpForce(input.followUpForce) ?? prevMeta?.followUpForce;
 	// Une valeur absente garde la precedente ; « auto » efface le HTML modifie.
 	const quoteMode: QuoteMode | undefined =
 		input.quoteMode === "auto" || input.quoteMode === "custom" || input.quoteMode === "none"
@@ -415,6 +421,7 @@ export async function upsertDraftRow(input: DraftInput) {
 		attachments,
 		includeSignature,
 		...(quoteScope ? { quoteScope } : {}),
+		...(followUpForce ? { followUpForce } : {}),
 		...(quoteMode && quoteMode !== "auto" ? { quoteMode } : {}),
 		...(quoteMode === "custom" && quoteHtml ? { quoteHtml } : {}),
 		revision,
@@ -703,6 +710,7 @@ export async function draftSendPayload(opts: {
 		attachments: JSON.stringify(meta?.attachments ?? []),
 		includeSignature: meta?.includeSignature === false ? "false" : "true",
 		quoteScope: meta?.quoteScope,
+		followUpForce: meta?.followUpForce,
 		quoteMode: meta?.quoteMode,
 		quoteHtml: meta?.quoteHtml,
 		newMessageId: crypto.randomUUID(),

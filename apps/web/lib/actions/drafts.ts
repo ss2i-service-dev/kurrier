@@ -9,6 +9,7 @@ import {
 	deleteDraftRow,
 	draftDeleteJobOptions,
 	draftSyncJobOptions,
+	parseFollowUpForce,
 	upsertDraftRow,
 } from "@common";
 import { identities, type MessageEntity, mailboxes, messages } from "@db";
@@ -36,6 +37,7 @@ export type DraftFormPayload = {
 	attachments?: DraftAttachment[] | string | null;
 	includeSignature?: boolean | string | null;
 	quoteScope?: string | null;
+	followUpForce?: string | null;
 	quoteMode?: string | null;
 	quoteHtml?: string | null;
 };
@@ -89,6 +91,7 @@ export async function saveDraft(
 			attachments: payload.attachments,
 			includeSignature: payload.includeSignature,
 			quoteScope: payload.quoteScope,
+			followUpForce: parseFollowUpForce(payload.followUpForce),
 			quoteMode: payload.quoteMode,
 			quoteHtml: payload.quoteHtml,
 		});

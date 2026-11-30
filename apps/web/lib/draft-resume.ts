@@ -94,6 +94,7 @@ export function backupToDraftRow(b: DraftBackup, base: Record<string, any> | nul
 	// La citation ne part dans le formulaire que pour une reponse ou un transfert ; absente de la
 	// copie (quota), le choix du brouillon serveur reste.
 	if (p.quoteScope) draft.quoteScope = p.quoteScope;
+	if (p.followUpForce) draft.followUpForce = p.followUpForce;
 	if (p.quoteMode) draft.quoteMode = p.quoteMode;
 	if (p.quoteHtml) draft.quoteHtml = p.quoteHtml;
 	return {

@@ -8,6 +8,9 @@ import ThreadAttachments from "@/components/mailbox/default/thread-attachments";
 import { Divider } from "@mantine/core";
 import {MessageEntity} from "@db";
 import KExpiryNotice from "@/components/k/expiry-notice";
+import KMovedNotice from "@/components/k/moved-notice";
+import { fetchThreadPlacements } from "@/lib/actions/thread-placement";
+import { pickMovedPlacement } from "@/lib/thread-placement-pick";
 import ThreadClientsBar from "@/components/mailbox/default/thread-clients-bar";
 import {getWorkspacePublicId} from "@/lib/actions/clients";
 import { threadOrder } from "@/lib/actions/thread-order";
@@ -43,7 +46,13 @@ async function ClassicPage({
 	// ss2i clients : pastille du ou des clients CRM du fil (identites pro).
 	const workspacePublicId = await getWorkspacePublicId();
 	// ss2i : archive avec une duree de vie (encart « Disparait le », « Garder ») et etoile du fil.
-	const expiry = await fetchThreadExpiry(threadId, activeMailbox.id).catch(() => ({ expiresAt: null, starred: false }));
+	// ss2i : fil range ailleurs que sous l'URL (archive apres envoi) : on le montre la ou il est
+	// (jamais de blocage, F5 suffit) et les actions visent ce dossier (`here`), sinon Archive ou
+	// Corbeille cliques sur ce fil ne feraient rien.
+	const moved = pickMovedPlacement(activeMailbox.id, await fetchThreadPlacements(threadId, activeMailbox.identityId));
+	const here = moved?.mailboxId ?? activeMailbox.id;
+	const movedHref = moved?.slug ? `/w/${workspacePublicId}/dashboard/mail/${identityPublicId}/${moved.slug}/threads/${threadId}` : null;
+	const expiry = await fetchThreadExpiry(threadId, here).catch(() => ({ expiresAt: null, starred: false }));
 
 	// ss2i : ordre du fil au choix de l'utilisateur (thread-order.ts). Les
 	// messages arrivent du plus ancien au plus recent ; threadIndex garde
@@ -56,8 +65,9 @@ async function ClassicPage({
 
 	return (
 		<>
+			{moved && <KMovedNotice name={moved.name ?? moved.slug ?? moved.kind} href={movedHref} />}
 			{expiry.expiresAt && (
-				<KExpiryNotice threadId={threadId} mailboxId={activeMailbox.id} expiresAt={expiry.expiresAt} className="mx-4 mt-3 lg:mx-7" />
+				<KExpiryNotice threadId={threadId} mailboxId={here}expiresAt={expiry.expiresAt} className="mx-4 mt-3 lg:mx-7" />
 			)}
 			{activeThread?.messages.length ? (
 				<ThreadClientsBar threadId={threadId} identityPublicId={identityPublicId} workspacePublicId={workspacePublicId} />
@@ -75,7 +85,7 @@ async function ClassicPage({
 							numberOfMessages={shown.length}
 							showSubject={position === 0}
 							threadId={threadId}
-							activeMailboxId={activeMailbox.id}
+							activeMailboxId={here}
 							markSmtp={!!mailboxSync}
                             identityPublicId={identityPublicId}
                             mailSubscription={byMessageId.get(message.id) ?? null}

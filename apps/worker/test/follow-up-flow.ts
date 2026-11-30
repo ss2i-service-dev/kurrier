@@ -133,7 +133,7 @@ async function archive(w: World, s: Sent) {
 }
 
 // Step « follow-up » de l'envoi.
-const follow = (s: Sent, archived: boolean) => followUpAfterSend({ row: s.row, messageRowId: s.messageRowId, archived }, { now: s.date });
+const follow = (s: Sent, archived: boolean) => followUpAfterSend({ row: s.row, messageRowId: s.messageRowId, archived }, { now: s.date, archiveEnabled: async () => true });
 
 // Le flux complet d'un envoi : archivage, puis armement avec son resultat.
 async function flow(w: World, s: Sent) {

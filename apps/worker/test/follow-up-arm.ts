@@ -67,7 +67,7 @@ async function sendIn(f: Fixture, rendered: Record<string, any>, o: { threadId?:
 }
 
 const run = (s: Awaited<ReturnType<typeof sendIn>>, archived = true) =>
-	followUpAfterSend({ row: s.row, messageRowId: s.messageRowId, archived }, { now: NOW });
+	followUpAfterSend({ row: s.row, messageRowId: s.messageRowId, archived }, { now: NOW, archiveEnabled: async () => true });
 
 const linesOf = async (threadId: string) =>
 	rows(await db.execute(sql`select id, state, closed_reason, sent_message_id, due_at, due_source, reason from thread_followups where thread_id = ${threadId} order by created_at`));
@@ -181,7 +181,7 @@ async function main() {
 	const old2 = await sendIn(f, { followUpText: ask }, { threadId: th2 });
 	await run(old2);
 	const next2 = await sendIn(f, { followUpText: ask }, { threadId: th2, acceptedAt: new Date("2026-12-07T11:30:00Z") });
-	assert((await followUpAfterSend({ row: next2.row, messageRowId: next2.messageRowId, archived: true }, { now: NOW })) === "armed", "nouvel envoi avec demande -> armed");
+	assert((await followUpAfterSend({ row: next2.row, messageRowId: next2.messageRowId, archived: true }, { now: NOW, archiveEnabled: async () => true })) === "armed", "nouvel envoi avec demande -> armed");
 	const l = await linesOf(th2);
 	assert(l.length === 2 && l[0].closed_reason === "resent" && l[1].state === "pending" && l[1].sent_message_id === next2.messageId, "ancienne close resent, nouvelle pending au nouveau message");
 

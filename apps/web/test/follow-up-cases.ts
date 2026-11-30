@@ -83,6 +83,14 @@ test("followUpComposeConfig : enabled, llm, rules, repli sur tout echec", () => 
 	assert.match(b, /catch[\s\S]*enabled: false, llm: false, rules: \[\]/);
 });
 
+test("followUpComposeConfig : regles les plus recentes d'abord, 200 au plus, comme activeLearnedRules du worker", () => {
+	const b = body(code(FILE), "followUpComposeConfig");
+	assert.match(b, /\.orderBy\(desc\(followUpCases\.createdAt\)\)\s*\.limit\(200\)/);
+	const worker = readFileSync(join(WEB, "../worker/lib/follow-up-cases.ts"), "utf8");
+	assert.match(worker, /const LEARNED_RULES_MAX = 200;/);
+	assert.match(worker, /order by created_at desc limit \$\{LEARNED_RULES_MAX\}/);
+});
+
 test("listFollowUpCases : sous RLS, 100 plus recents, extrait coupe a 200", () => {
 	const b = body(code(FILE), "listFollowUpCases");
 	assert.match(b, /rlsClient\(\)/);

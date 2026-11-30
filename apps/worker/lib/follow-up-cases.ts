@@ -13,14 +13,18 @@ const rowsOf = (res: any): any[] => (Array.isArray(res) ? res : (res?.rows ?? []
 // Plafond de cas conserves par utilisateur : au-dela, les plus anciens non actifs sont purges.
 const CASES_PER_OWNER_MAX = 200;
 
-// Regles actives du workspace, les plus anciennes d'abord ; toute erreur -> [] : une regle
-// apprise manquante ne doit jamais bloquer ni retarder un envoi.
+// Plafond des regles apprises lues pour juger un texte ; meme valeur que le limit(200) de apps/web/lib/actions/follow-up-cases.ts.
+const LEARNED_RULES_MAX = 200;
+
+// Regles actives du workspace, les plus recentes d'abord, 200 au plus : meme tri et meme plafond que la lecture
+// du bouton (followUpComposeConfig cote web), pour que le bouton et le worker jugent avec les memes regles ;
+// toute erreur -> [] : une regle apprise manquante ne doit jamais bloquer ni retarder un envoi.
 export async function activeLearnedRules(dbh: Dbh, workspaceId: string): Promise<LearnedFollowUpRule[]> {
 	try {
 		const res = await dbh.execute(sql`
 			select id, rule_pattern, rule_lang from follow_up_cases
 			where workspace_id = ${workspaceId}::uuid and rule_state = 'active'
-			order by created_at limit ${CASES_PER_OWNER_MAX}
+			order by created_at desc limit ${LEARNED_RULES_MAX}
 		`);
 		return rowsOf(res).map((r) => ({
 			id: String(r.id),

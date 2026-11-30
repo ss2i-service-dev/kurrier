@@ -7,9 +7,9 @@
 // archive. Base de test : voir mcp-test-env.ts pour le lancement.
 import { assert } from "./mcp-test-env";
 import { createUserFixture } from "./mcp-fixtures";
-import { db, mailboxes, messages, threads } from "@db";
+import { db, mailboxes, messages, threads, workspaces } from "@db";
 import { detectFollowUp, followUpCitedDueDate, followUpDueAt, FOLLOW_UP_FORCED_REASON, FOLLOW_UP_LEARNED_PREFIX, upsertMailboxThreadItem } from "@common";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { followUpAfterSend } from "../lib/follow-up-arm";
 
 type Fixture = Awaited<ReturnType<typeof createUserFixture>>;
@@ -75,7 +75,7 @@ async function sendIn(f: Fixture, rendered: Record<string, any>, o: { threadId?:
 }
 
 const run = (s: Sent, archived = true, deps: Parameters<typeof followUpAfterSend>[1] = {}) =>
-	followUpAfterSend({ row: s.row, messageRowId: s.messageRowId, archived }, { now: NOW, ...deps });
+	followUpAfterSend({ row: s.row, messageRowId: s.messageRowId, archived }, { now: NOW, archiveEnabled: async () => true, ...deps });
 
 const linesOf = async (threadId: string) =>
 	rows(await db.execute(sql`select state, closed_reason, due_at, due_source, reason from thread_followups where thread_id = ${threadId}::uuid order by created_at`));
@@ -207,6 +207,44 @@ async function main() {
 	assert((await linesOf(w2.threadId)).length === 0, "aucune relance");
 	const w3 = await sendIn(f, { followUpText: NO_ASK, followUpForce: "on" }, { threadId: await archivedThread(false) });
 	assert((await run(w3, false)) === "armed", "force on dans un fil en Archive -> armed");
+
+	console.log("# archivage apres envoi coupe pour l'identite (C1 defaut 1) : fil range a la main, aucune relance");
+	{
+		const h = await createUserFixture("fu-force-off");
+		const hArchive = (
+			await db
+				.insert(mailboxes)
+				.values({
+					ownerId: h.user.id,
+					workspaceId: h.workspace.id,
+					identityId: h.identity.id,
+					kind: "archive",
+					name: "Archive",
+					slug: "archive",
+					isDefault: true,
+					metaData: { imap: { path: "Archive" } },
+				})
+				.returning()
+		)[0];
+		const setMeta = (meta: Record<string, unknown>) => db.update(workspaces).set({ metaData: meta }).where(eq(workspaces.id, h.workspace.id));
+		const inArchive = async () => {
+			const threadId = (await db.insert(threads).values({ ownerId: h.user.id, workspaceId: h.workspace.id, lastMessageDate: SENT }).returning())[0].id;
+			await msgIn(h, hArchive.id, { threadId, from: TIERS, messageId: `<force-tiers-o-${RUN}-${++seq}@x>`, date: new Date("2026-12-06T10:00:00Z"), upsert: true });
+			return threadId;
+		};
+		// Sans `archiveEnabled` injecte : le reglage reel (workspaces.meta.ss2iArchiveOnSend) est lu.
+		const real = (s: Sent) => followUpAfterSend({ row: s.row, messageRowId: s.messageRowId, archived: false }, { now: NOW });
+		await setMeta({ ss2iArchiveOnSend: { [h.user.id]: { [h.identity.id]: false } } });
+		const o1 = await sendIn(h, { followUpText: ASK }, { threadId: await inArchive() });
+		assert((await real(o1)) === "skipped", "archivage coupe, fil deja en Archive, texte avec demande -> skipped");
+		assert((await linesOf(o1.threadId)).length === 0, "aucune relance");
+		const o2 = await sendIn(h, { followUpText: NO_ASK, followUpForce: "on" }, { threadId: await inArchive() });
+		assert((await real(o2)) === "skipped" && (await linesOf(o2.threadId)).length === 0, "force on, archivage coupe -> skipped, aucune relance");
+		assert((await casesOf(o2.ledgerId)).length === 1, "le cas missed s'enregistre avant le controle (comportement voulu)");
+		await setMeta({ ss2iArchiveOnSend: { [h.user.id]: { [h.identity.id]: true } } });
+		const o3 = await sendIn(h, { followUpText: ASK }, { threadId: await inArchive() });
+		assert((await real(o3)) === "armed", "archivage actif pour l'identite -> armed");
+	}
 
 	if (process.exitCode) process.exit(process.exitCode);
 }

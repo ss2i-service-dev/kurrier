@@ -13,7 +13,7 @@ const rows = (res: any): any[] => (Array.isArray(res) ? res : (res?.rows ?? []))
 
 async function main() {
 	// ledger_id est unique sur toute la table : on efface les cas d'un passage precedent (base persistante).
-	await db.execute(sql`delete from follow_up_cases where ledger_id ~ '^<(r[0-9]|c[0-9]|p-.*|vide[0-9])@test.invalid>$'`);
+	await db.execute(sql`delete from follow_up_cases where ledger_id ~ '^<(r[0-9]|r7-[0-9]+|c[0-9]|p-.*|vide[0-9])@test.invalid>$'`);
 	const a = await createUserFixture("fu-cases-a");
 	const b = await createUserFixture("fu-cases-b");
 	const ws = a.workspace.id;
@@ -35,6 +35,22 @@ async function main() {
 	const rules = await activeLearnedRules(db, ws);
 	assert(rules.length === 1, "active + review + active d'un autre workspace -> une seule rendue");
 	assert(rules[0].id === active && rules[0].pattern === "tu me dis * demain" && rules[0].lang === "fr", "id, pattern et lang rendus");
+
+	// Meme tri et meme plafond que la lecture du web (followUpComposeConfig : created_at desc, limit 200) : le
+	// bouton et le worker jugent avec les memes regles, les plus recentes d'abord (C1 defaut 6).
+	const d = await createUserFixture("fu-cases-d");
+	const day = (n: number) => new Date(Date.UTC(2026, 0, n)).toISOString();
+	const oldest = await insertRule({ workspaceId: d.workspace.id, ownerId: d.user.id, ledger: "<r4@test.invalid>", state: "active", pattern: "ancienne", createdAt: day(1) });
+	const newest = await insertRule({ workspaceId: d.workspace.id, ownerId: d.user.id, ledger: "<r5@test.invalid>", state: "active", pattern: "recente", createdAt: day(3) });
+	const middle = await insertRule({ workspaceId: d.workspace.id, ownerId: d.user.id, ledger: "<r6@test.invalid>", state: "active", pattern: "milieu", createdAt: day(2) });
+	assert((await activeLearnedRules(db, d.workspace.id)).map((r) => r.id).join() === [newest, middle, oldest].join(), "les plus recentes d'abord");
+	await db.execute(sql`
+		insert into follow_up_cases (workspace_id, owner_id, ledger_id, kind, excerpt, rule_pattern, rule_lang, rule_state, created_at)
+		select ${d.workspace.id}::uuid, ${d.user.id}::uuid, '<r7-' || g || '@test.invalid>', 'missed', 'x', 'p' || g, 'fr', 'active', '2026-02-01'::timestamptz + g * interval '1 minute'
+		from generate_series(1, 200) g`);
+	const capped = await activeLearnedRules(db, d.workspace.id);
+	assert(capped.length === 200, `plafond de 200 regles (${capped.length})`);
+	assert(!capped.some((r) => r.id === oldest || r.id === middle || r.id === newest), "au-dela du plafond, ce sont les plus anciennes qui tombent");
 
 	const errors: string[] = [];
 	const origError = console.error;

@@ -21,6 +21,7 @@ import { htmlToText } from "@common/html-text";
 import { and, eq, inArray } from "drizzle-orm";
 import { armFollowUp, closeFollowUps, followUpEnabled, followUpOwnAddresses } from "./follow-up";
 import { activeLearnedRules, deactivateLearnedRule, recordFollowUpCase } from "./follow-up-cases";
+import { archiveOnSendEnabled } from "./sent-archive";
 
 // Un nouvel envoi dans un fil deja range : archiveAfterSend rend "skipped" (plus de ligne Inbox a archiver),
 // mais le fil est bien en Archive. Vrai quand le fil a une ligne Archive de l'identite et aucune ligne Inbox.
@@ -36,14 +37,19 @@ async function alreadyInArchive(identityId: string, threadId: string): Promise<b
 // "armed" : relance posee ; "superseded" : une relance plus recente existe deja ; "no-reply-expected" : rien
 // d'attendu (detection negative ou etat force off) ; "replied" / "resent" : la reponse d'un tiers ou un autre
 // envoi de moi est deja dans le fil ; "skipped" : pas de relance pour cet envoi (fil non archive, mail
-// automatique, reglage coupe, pas d'identite ni de message). Idempotent : le rejeu d'un envoi ne cree rien de plus.
+// automatique, reglage de relance ou d'archivage apres envoi coupe, pas d'identite ni de message). Idempotent : le rejeu d'un envoi ne cree rien de plus.
 export async function followUpAfterSend(
 	f: {
 		row: { id: string; acceptedAt: Date | null; rendered: Record<string, any> | null };
 		messageRowId: string;
 		archived: boolean;
 	},
-	deps: { enabled?: typeof followUpEnabled; now?: Date; recordCase?: typeof recordFollowUpCase } = {},
+	deps: {
+		enabled?: typeof followUpEnabled;
+		archiveEnabled?: typeof archiveOnSendEnabled;
+		now?: Date;
+		recordCase?: typeof recordFollowUpCase;
+	} = {},
 ): Promise<"armed" | "superseded" | "no-reply-expected" | "replied" | "resent" | "skipped"> {
 	const { row, messageRowId, archived } = f;
 	const r = row.rendered;
@@ -110,6 +116,10 @@ export async function followUpAfterSend(
 	if (!archived && !(await alreadyInArchive(identityId, sent.threadId))) return "skipped";
 	const enabled = deps.enabled ?? followUpEnabled;
 	if (!(await enabled(String(r.workspaceId), userId))) return "skipped";
+	// Archivage apres envoi coupe pour l'identite : un fil en Archive l'a ete a la main, la relance n'est pas la
+	// sienne (le bouton « Reponse attendue ? » applique la meme condition, followUpComposeConfig cote web).
+	const archiveEnabled = deps.archiveEnabled ?? archiveOnSendEnabled;
+	if (!(await archiveEnabled(String(r.workspaceId), userId, identityId))) return "skipped";
 
 	// Une reponse deja arrivee (envoi lent, retry) rend la relance sans objet.
 	const thread = await db

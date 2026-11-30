@@ -77,6 +77,17 @@ test("ecriture du reglage : (enabled: boolean), jsonb_build_object, aucun revali
 	assert.ok(!/revalidatePath/.test(s), "aucun layout ne lit l'option");
 });
 
+test("ecriture du reglage : une erreur base rend { success: false, error }, jamais d'exception", () => {
+	const b = body(code(FILE), "setFollowUpOnSendEnabled");
+	assert.match(b, /try \{[\s\S]*catch[\s\S]*success: false, error/);
+	const s = src("components/mailbox/settings/settings-compose-style.tsx");
+	const at = s.indexOf("const onFollowUpChange");
+	const c = s.slice(at, s.indexOf("const onUndoChange", at));
+	assert.match(c, /r\?\.success === false/);
+	assert.match(c, /setFollowUpOnSend\(!next\)/, "interrupteur remis");
+	assert.match(c, /toast\.error\(k\(/, "toast d'echec traduit, sans code brut");
+});
+
 test("couper le reglage annule les relances en attente de l'utilisateur (disabled)", () => {
 	const b = body(code(FILE), "setFollowUpOnSendEnabled");
 	assert.match(b, /if \(!enabled\)/);
@@ -113,9 +124,9 @@ test("rescheduleFollowUp : followUpSlot, messages d'erreur, due_source user", ()
 	const b = body(s, "rescheduleFollowUp");
 	assert.match(s, /import \{[^}]*\bfollowUpSlot\b[^}]*\} from "@common\/follow-up";/);
 	assert.match(b, /followUpSlot\(day\)/);
-	assert.ok(b.includes("Choisissez un jour du lundi au vendredi."));
-	assert.ok(b.includes("La date doit être à venir, à un an au plus."));
-	assert.ok(b.includes("Cette relance n'est plus en attente."));
+	// Des codes, traduits cote client par k(en, fr) : jamais de texte francais rendu par le serveur.
+	for (const c of ["weekday", "range", "gone", "auth"]) assert.ok(b.includes(`error: "${c}"`), c);
+	assert.ok(!/[àâéèêîôûç]|Choisissez|Cette relance/.test(b), "aucun texte francais dans les erreurs");
 	assert.match(b, /365/);
 	assert.match(b, /due_source\s*=\s*'user'|dueSource:\s*"user"/);
 	assert.match(b, /returning/);

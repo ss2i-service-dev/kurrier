@@ -92,6 +92,7 @@ async function recentFollowUp(rls: Awaited<ReturnType<typeof rlsClient>>) {
 				from thread_followups f
 				where f.state = 'pending'
 				  and f.due_source <> 'user'
+				  and f.due_at > now()
 				  and f.updated_at > now() - interval '2 minutes'
 				order by f.updated_at desc
 				limit 1

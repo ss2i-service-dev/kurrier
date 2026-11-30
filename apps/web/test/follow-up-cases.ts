@@ -219,6 +219,18 @@ test("liste des cas : la note d'une regle a revoir est traduite", () => {
 	for (const n of ["no-match", "negative:", "disabled", "false-positive"]) assert.ok(s.includes(n), n);
 });
 
+test("erreurs : des codes cote serveur, traduits par k() cote liste, jamais un code anglais brut", () => {
+	const s = code(FILE);
+	for (const t of ["Not authenticated", "Invalid pattern", "Rule not pending review", "Rule not active", "Case not found", '"Failed"'])
+		assert.ok(!s.includes(t), `${t} : texte anglais rendu par le serveur`);
+	for (const c of ["auth", "invalid", "not-review", "not-active", "not-found", "failed"]) assert.ok(s.includes(`error: "${c}"`), c);
+	const l = code(LIST);
+	assert.ok(!/\$\{r\.error\}/.test(l), "le code n'est pas concatene au toast");
+	for (const c of ["auth", "invalid", "not-review", "not-active", "not-found"]) assert.ok(l.includes(`"${c}"`), c);
+	for (const t of ["La règle n'est plus à revoir.", "This rule is no longer pending review.", "Le motif de la règle est invalide."])
+		assert.ok(l.includes(t), t);
+});
+
 test("page des reglages : lit les cas et les regles, rend le composant sous SettingsComposeStyle", () => {
 	const s = code(PAGE);
 	assert.match(s, /listFollowUpCases\(\)/);

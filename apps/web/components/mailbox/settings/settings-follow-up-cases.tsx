@@ -36,6 +36,16 @@ export default function SettingsFollowUpCases({ cases, rules }: { cases: FollowU
 	const k = useK();
 	const [busy, setBusy] = useState<string | null>(null);
 
+	// Codes rendus par lib/actions/follow-up-cases.ts ; « failed » et tout code inconnu : pas de precision.
+	const errorLabel = (code?: string) => {
+		if (code === "auth") return k("You are not signed in.", "Vous n'êtes pas connecté.");
+		if (code === "invalid") return k("The rule pattern is invalid.", "Le motif de la règle est invalide.");
+		if (code === "not-review") return k("This rule is no longer pending review.", "La règle n'est plus à revoir.");
+		if (code === "not-active") return k("This rule is no longer active.", "La règle n'est plus active.");
+		if (code === "not-found") return k("This case no longer exists.", "Ce cas n'existe plus.");
+		return "";
+	};
+
 	const run = async (
 		key: string,
 		action: () => Promise<{ ok: boolean; error?: string }>,
@@ -46,7 +56,8 @@ export default function SettingsFollowUpCases({ cases, rules }: { cases: FollowU
 		try {
 			const r = await action();
 			if (!r.ok) {
-				toast.error(r.error ? `${failed} (${r.error})` : failed);
+				const why = errorLabel(r.error);
+				toast.error(why ? `${failed} (${why})` : failed);
 				return;
 			}
 			toast.success(done);

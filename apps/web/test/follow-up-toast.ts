@@ -38,6 +38,9 @@ assert.match(pulse, /from thread_followups/);
 assert.match(pulse, /state = 'pending'/);
 assert.match(pulse, /interval '2 minutes'/);
 assert.match(pulse, /due_source <> 'user'/);
+// Un revert du move de 07:00 remet la relance pending et updated_at = now() : sans cette borne, le toast
+// annoncerait une date deja passee.
+assert.match(pulse, /f\.due_at > now\(\)/, "jamais de toast pour une echeance passee");
 assert.match(pulse, /sent_at/);
 assert.match(pulse, /followUpCaseTodo: boolean/);
 assert.match(pulse, /llm_state = 'todo'/);

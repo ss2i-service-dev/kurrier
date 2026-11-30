@@ -61,7 +61,7 @@ function SettingsComposeStyle({
 			const r = await setArchiveOnSendEnabled(identityId, next);
 			if (r?.success === false) {
 				setArchiveOnSend(!next);
-				toast.error(r.error ?? k("Could not save the preference", "Impossible d'enregistrer la préférence"));
+				toast.error(k("Could not save the preference", "Impossible d'enregistrer la préférence"));
 				return;
 			}
 			toast.success(
@@ -81,7 +81,7 @@ function SettingsComposeStyle({
 			const r = await setFollowUpOnSendEnabled(next);
 			if (r?.success === false) {
 				setFollowUpOnSend(!next);
-				toast.error(r.error ?? k("Could not save the preference", "Impossible d'enregistrer la préférence"));
+				toast.error(k("Could not save the preference", "Impossible d'enregistrer la préférence"));
 				return;
 			}
 			toast.success(

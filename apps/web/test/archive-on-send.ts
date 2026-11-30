@@ -68,6 +68,18 @@ test("ecriture : setArchiveOnSendEnabled(identityId, enabled), cle imbriquee [ut
 	assert.ok(!/revalidatePath/.test(s), "aucun layout ne lit l'option");
 });
 
+test("ecriture : une erreur base rend { success: false, error }, interrupteur remis avec un toast traduit", () => {
+	const s = code(FILE);
+	const body = s.slice(s.indexOf("export async function setArchiveOnSendEnabled"));
+	assert.match(body, /try \{[\s\S]*catch[\s\S]*success: false, error/);
+	const c = src("components/mailbox/settings/settings-compose-style.tsx");
+	const at = c.indexOf("const onArchiveChange");
+	const b = c.slice(at, c.indexOf("const onFollowUpChange", at));
+	assert.match(b, /r\?\.success === false/);
+	assert.match(b, /setArchiveOnSend\(!next\)/, "interrupteur remis");
+	assert.match(b, /toast\.error\(k\(/, "toast d'echec traduit, sans code brut");
+});
+
 test("controle d'appartenance : workspaceMembers, utilisateur connecte", () => {
 	const s = code(FILE);
 	assert.match(s, /isSignedIn\(\)/);

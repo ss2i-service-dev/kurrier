@@ -56,26 +56,31 @@ export async function archiveOnSendEnabled(identityId: string) {
 export async function setArchiveOnSendEnabled(identityId: string, enabled: boolean) {
 	const ctx = await context();
 	if (!ctx) return { success: false, error: "Not authenticated" };
-	// L'identite doit appartenir au workspace de l'utilisateur : on n'ecrit jamais une cle libre.
-	const [identity] = await db
-		.select({ id: identities.id })
-		.from(identities)
-		.where(and(eq(identities.id, identityId), eq(identities.workspaceId, ctx.workspaceId)))
-		.limit(1);
-	if (!identity) return { success: false, error: "Identity not found" };
-	// Un booleen a plat [userId] (ancien format) est remplace par l'objet par identite.
-	await db.execute(sql`
-		update workspaces
-		set meta = (case when jsonb_typeof(meta) = 'object' then meta else '{}'::jsonb end) || jsonb_build_object(
-			'ss2iArchiveOnSend',
-			(case when jsonb_typeof(meta->'ss2iArchiveOnSend') = 'object' then meta->'ss2iArchiveOnSend' else '{}'::jsonb end)
-				|| jsonb_build_object(
-					${ctx.userId}::text,
-					(case when jsonb_typeof(meta->'ss2iArchiveOnSend'->${ctx.userId}::text) = 'object' then meta->'ss2iArchiveOnSend'->${ctx.userId}::text else '{}'::jsonb end)
-						|| jsonb_build_object(${identityId}::text, ${Boolean(enabled)}::boolean)
-				)
-		)
-		where id = ${ctx.workspaceId}::uuid
-	`);
-	return { success: true };
+	// Une erreur base rend { success: false, error } : l'interrupteur des reglages se remet et un toast le dit.
+	try {
+		// L'identite doit appartenir au workspace de l'utilisateur : on n'ecrit jamais une cle libre.
+		const [identity] = await db
+			.select({ id: identities.id })
+			.from(identities)
+			.where(and(eq(identities.id, identityId), eq(identities.workspaceId, ctx.workspaceId)))
+			.limit(1);
+		if (!identity) return { success: false, error: "Identity not found" };
+		// Un booleen a plat [userId] (ancien format) est remplace par l'objet par identite.
+		await db.execute(sql`
+			update workspaces
+			set meta = (case when jsonb_typeof(meta) = 'object' then meta else '{}'::jsonb end) || jsonb_build_object(
+				'ss2iArchiveOnSend',
+				(case when jsonb_typeof(meta->'ss2iArchiveOnSend') = 'object' then meta->'ss2iArchiveOnSend' else '{}'::jsonb end)
+					|| jsonb_build_object(
+						${ctx.userId}::text,
+						(case when jsonb_typeof(meta->'ss2iArchiveOnSend'->${ctx.userId}::text) = 'object' then meta->'ss2iArchiveOnSend'->${ctx.userId}::text else '{}'::jsonb end)
+							|| jsonb_build_object(${identityId}::text, ${Boolean(enabled)}::boolean)
+					)
+			)
+			where id = ${ctx.workspaceId}::uuid
+		`);
+		return { success: true };
+	} catch {
+		return { success: false, error: "Failed" };
+	}
 }

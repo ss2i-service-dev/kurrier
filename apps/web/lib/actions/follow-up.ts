@@ -49,30 +49,35 @@ export async function followUpOnSendEnabled() {
 	}
 }
 
-// Couper le reglage clot les relances en attente de l'utilisateur : rien ne doit revenir apres le choix.
+// Couper le reglage clot les relances en attente de l'utilisateur : rien ne doit revenir apres le choix. Une
+// erreur base rend { success: false, error } : l'interrupteur des reglages se remet et un toast le dit.
 export async function setFollowUpOnSendEnabled(enabled: boolean) {
 	const ctx = await context();
 	if (!ctx) return { success: false, error: "Not authenticated" };
-	await db.execute(sql`
-		update workspaces
-		set meta = (case when jsonb_typeof(meta) = 'object' then meta else '{}'::jsonb end) || jsonb_build_object(
-			'ss2iFollowUpOnSend',
-			coalesce(meta->'ss2iFollowUpOnSend', '{}'::jsonb)
-				|| jsonb_build_object(${ctx.userId}::text, ${Boolean(enabled)}::boolean)
-		)
-		where id = ${ctx.workspaceId}::uuid
-	`);
-	if (!enabled) {
-		const rls = await rlsClient();
-		await rls((tx) =>
-			tx.execute(sql`
-				update thread_followups
-				set state = 'cancelled', closed_reason = 'disabled', closed_at = now(), updated_at = now()
-				where owner_id = ${ctx.userId}::uuid and state = 'pending'
-			`),
-		);
+	try {
+		await db.execute(sql`
+			update workspaces
+			set meta = (case when jsonb_typeof(meta) = 'object' then meta else '{}'::jsonb end) || jsonb_build_object(
+				'ss2iFollowUpOnSend',
+				coalesce(meta->'ss2iFollowUpOnSend', '{}'::jsonb)
+					|| jsonb_build_object(${ctx.userId}::text, ${Boolean(enabled)}::boolean)
+			)
+			where id = ${ctx.workspaceId}::uuid
+		`);
+		if (!enabled) {
+			const rls = await rlsClient();
+			await rls((tx) =>
+				tx.execute(sql`
+					update thread_followups
+					set state = 'cancelled', closed_reason = 'disabled', closed_at = now(), updated_at = now()
+					where owner_id = ${ctx.userId}::uuid and state = 'pending'
+				`),
+			);
+		}
+		return { success: true };
+	} catch {
+		return { success: false, error: "Failed" };
 	}
-	return { success: true };
 }
 
 // Relance en attente du fil et mention « Pas de reponse depuis » de sa ligne Inbox. La relance n'est rendue
@@ -137,20 +142,21 @@ export async function fetchThreadFollowUp(
 	}
 }
 
-// Nouvelle date de retour (07:00 Paris du jour choisi, lundi a vendredi, a venir, un an au plus).
+// Nouvelle date de retour (07:00 Paris du jour choisi, lundi a vendredi, a venir, un an au plus). Les erreurs
+// sont des codes (weekday, range, auth, gone) que le bandeau traduit par k(en, fr).
 export async function rescheduleFollowUp(
 	id: string,
 	day: string,
 ): Promise<{ ok: true; dueAt: string } | { ok: false; error: string }> {
 	const slot = followUpSlot(day);
-	if (!slot) return { ok: false, error: "Choisissez un jour du lundi au vendredi." };
+	if (!slot) return { ok: false, error: "weekday" };
 	const now = Date.now();
 	if (slot.getTime() <= now || slot.getTime() > now + 365 * 24 * 3600 * 1000) {
-		return { ok: false, error: "La date doit être à venir, à un an au plus." };
+		return { ok: false, error: "range" };
 	}
 	try {
 		const ctx = await context();
-		if (!ctx) return { ok: false, error: "Not authenticated" };
+		if (!ctx) return { ok: false, error: "auth" };
 		const rls = await rlsClient();
 		const res: any = await rls((tx) =>
 			tx.execute(sql`
@@ -160,10 +166,10 @@ export async function rescheduleFollowUp(
 				returning id
 			`),
 		);
-		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "Cette relance n'est plus en attente." };
+		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "gone" };
 		return { ok: true, dueAt: slot.toISOString() };
 	} catch {
-		return { ok: false, error: "Cette relance n'est plus en attente." };
+		return { ok: false, error: "gone" };
 	}
 }
 

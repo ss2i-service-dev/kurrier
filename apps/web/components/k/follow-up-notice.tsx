@@ -50,7 +50,17 @@ export default function KFollowUpNotice({
 		try {
 			const res = await rescheduleFollowUp(id, day);
 			if (!res.ok) {
-				fail(res.error);
+				fail(
+					res.error === "weekday"
+						? k("Pick a weekday, Monday to Friday.", "Choisissez un jour du lundi au vendredi.")
+						: res.error === "range"
+							? k("The date must be in the future, within a year.", "La date doit être à venir, à un an au plus.")
+							: res.error === "auth"
+								? k("You are not signed in.", "Vous n'êtes pas connecté.")
+								: res.error === "gone"
+									? k("This follow-up is no longer pending.", "Cette relance n'est plus en attente.")
+									: k("The update failed", "La mise à jour a échoué"),
+				);
 				return;
 			}
 			setOpen(false);

@@ -83,6 +83,25 @@ test("composant : libelles, actions, rafraichissement, etat visible, jamais AM/P
 	assert.ok(!/\b[AP]M\b/.test(s.replace(/"[^"]*"/g, "")), "jamais d'heure AM/PM");
 });
 
+test("composant : les erreurs du serveur sont des codes traduits par k(), jamais un texte du serveur", () => {
+	const s = code("components/k/follow-up-notice.tsx");
+	assert.ok(!/fail\(res\.error\)/.test(s), "pas de texte du serveur affiche tel quel");
+	for (const c of ["weekday", "range", "gone", "auth"]) assert.ok(s.includes(`"${c}"`), c);
+	for (const t of [
+		"Choisissez un jour du lundi au vendredi.",
+		"La date doit être à venir, à un an au plus.",
+		"Cette relance n'est plus en attente.",
+		"Pick a weekday, Monday to Friday.",
+		"The date must be in the future, within a year.",
+		"This follow-up is no longer pending.",
+	])
+		assert.ok(s.includes(t), t);
+});
+
+test("pages : aucune propriete JSX collee a la precedente", () => {
+	for (const p of PAGES) assert.ok(!/=\{[^}\n]*\}[A-Za-z]+=/.test(code(p)), p);
+});
+
 // MT42 : la pastille « Reponse attendue » remplace la ligne « Attendu : ... » de MT26.
 test("pastille : constantes, libelles, trois infobulles, meme teinte et icone que le bouton", () => {
 	const s = code("components/k/follow-up-notice.tsx");

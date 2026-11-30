@@ -161,11 +161,14 @@ export async function listLearnedFollowUpRules(): Promise<
 	}
 }
 
+// Les erreurs des trois ecritures sont des codes (auth, invalid, not-review, not-active, not-found, failed) :
+// la liste des reglages les traduit par k(en, fr).
+
 // Une regle « a revoir » repart en service si son motif compile encore, sur un cas de l'utilisateur (RLS).
 export async function activateFollowUpRule(id: string): Promise<{ ok: boolean; error?: string }> {
 	try {
 		const ctx = await context();
-		if (!ctx) return { ok: false, error: "Not authenticated" };
+		if (!ctx) return { ok: false, error: "auth" };
 		const rls = await rlsClient();
 		const [row] = await rls((tx) =>
 			tx
@@ -174,7 +177,7 @@ export async function activateFollowUpRule(id: string): Promise<{ ok: boolean; e
 				.where(eq(followUpCases.id, String(id)))
 				.limit(1),
 		);
-		if (!row?.pattern || !compileLearnedRule(row.pattern)) return { ok: false, error: "Invalid pattern" };
+		if (!row?.pattern || !compileLearnedRule(row.pattern)) return { ok: false, error: "invalid" };
 		const res: any = await rls((tx) =>
 			tx.execute(sql`
 				update follow_up_cases
@@ -183,10 +186,10 @@ export async function activateFollowUpRule(id: string): Promise<{ ok: boolean; e
 				returning id
 			`),
 		);
-		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "Rule not pending review" };
+		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "not-review" };
 		return { ok: true };
 	} catch {
-		return { ok: false, error: "Failed" };
+		return { ok: false, error: "failed" };
 	}
 }
 
@@ -195,24 +198,24 @@ export async function activateFollowUpRule(id: string): Promise<{ ok: boolean; e
 export async function deactivateFollowUpRule(id: string): Promise<{ ok: boolean; error?: string }> {
 	try {
 		const ctx = await context();
-		if (!ctx) return { ok: false, error: "Not authenticated" };
+		if (!ctx) return { ok: false, error: "auth" };
 		const res: any = await db.execute(sql`
 			update follow_up_cases
 			set rule_state = 'review', rule_note = 'disabled', updated_at = now()
 			where id = ${String(id)}::uuid and workspace_id = ${ctx.workspaceId}::uuid and rule_state = 'active'
 			returning id
 		`);
-		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "Rule not active" };
+		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "not-active" };
 		return { ok: true };
 	} catch {
-		return { ok: false, error: "Failed" };
+		return { ok: false, error: "failed" };
 	}
 }
 
 export async function deleteFollowUpCase(id: string): Promise<{ ok: boolean; error?: string }> {
 	try {
 		const ctx = await context();
-		if (!ctx) return { ok: false, error: "Not authenticated" };
+		if (!ctx) return { ok: false, error: "auth" };
 		const rls = await rlsClient();
 		const res: any = await rls((tx) =>
 			tx.execute(sql`
@@ -221,9 +224,9 @@ export async function deleteFollowUpCase(id: string): Promise<{ ok: boolean; err
 				returning id
 			`),
 		);
-		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "Case not found" };
+		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "not-found" };
 		return { ok: true };
 	} catch {
-		return { ok: false, error: "Failed" };
+		return { ok: false, error: "failed" };
 	}
 }

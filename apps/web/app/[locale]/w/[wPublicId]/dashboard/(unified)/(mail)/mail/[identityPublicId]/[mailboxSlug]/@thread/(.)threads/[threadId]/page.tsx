@@ -73,7 +73,7 @@ async function ClassicPage({
 			{moved && <KMovedNotice name={moved.name ?? moved.slug ?? moved.kind} href={movedHref} />}
 			<KFollowUpNotice pending={followUp.pending} noReplySince={followUp.noReplySince} />
 			{expiry.expiresAt && (
-				<KExpiryNotice threadId={threadId} mailboxId={here}expiresAt={expiry.expiresAt} className="mx-4 mt-3 lg:mx-7" />
+				<KExpiryNotice threadId={threadId} mailboxId={here} expiresAt={expiry.expiresAt} className="mx-4 mt-3 lg:mx-7" />
 			)}
 			{activeThread?.messages.length ? (
 				<ThreadClientsBar threadId={threadId} identityPublicId={identityPublicId} workspacePublicId={workspacePublicId} />

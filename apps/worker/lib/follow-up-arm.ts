@@ -3,19 +3,35 @@
 // (`archived` : le fil a quitte l'Inbox). La detection est pure et synchrone (detectFollowUp, aucun job, aucun
 // LLM, aucune cle) : tout se joue dans l'appel. Chaque envoi clot d'abord la relance precedente du fil
 // (« resent »), puis le texte redige est juge ; le bouton « Reponse attendue ? » fige son etat dans
-// rendered.followUpForce (on : arme meme sans demande detectee, off : n'arme jamais). Ce fichier n'importe ni
+// rendered.followUpForce (on : arme meme sans demande detectee, off : n'arme jamais) et des regles apprises du
+// workspace ; un etat force qui contredit l'heuristique s'enregistre comme cas (MT35). Ce fichier n'importe ni
 // message-payload-parser.ts ni imap-move.ts (import circulaire, ils s'en servent).
-import { db, mailboxes, messages } from "@db";
+import { db, mailboxes, mailboxThreads, messages } from "@db";
 import {
 	detectFollowUp,
+	followUpCitedDueDate,
 	followUpCloseReason,
 	followUpDueAt,
 	FOLLOW_UP_FORCED_REASON,
+	FOLLOW_UP_LEARNED_PREFIX,
+	learnedFollowUpMatch,
 	parseFollowUpForce,
 } from "@common";
 import { htmlToText } from "@common/html-text";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { armFollowUp, closeFollowUps, followUpEnabled, followUpOwnAddresses } from "./follow-up";
+import { activeLearnedRules, deactivateLearnedRule, recordFollowUpCase } from "./follow-up-cases";
+
+// Un nouvel envoi dans un fil deja range : archiveAfterSend rend "skipped" (plus de ligne Inbox a archiver),
+// mais le fil est bien en Archive. Vrai quand le fil a une ligne Archive de l'identite et aucune ligne Inbox.
+async function alreadyInArchive(identityId: string, threadId: string): Promise<boolean> {
+	const placed = await db
+		.select({ kind: mailboxes.kind })
+		.from(mailboxThreads)
+		.innerJoin(mailboxes, eq(mailboxes.id, mailboxThreads.mailboxId))
+		.where(and(eq(mailboxThreads.threadId, threadId), eq(mailboxes.identityId, identityId), inArray(mailboxes.kind, ["inbox", "archive"])));
+	return placed.some((p) => p.kind === "archive") && !placed.some((p) => p.kind === "inbox");
+}
 
 // "armed" : relance posee ; "superseded" : une relance plus recente existe deja ; "no-reply-expected" : rien
 // d'attendu (detection negative ou etat force off) ; "replied" / "resent" : la reponse d'un tiers ou un autre
@@ -27,7 +43,7 @@ export async function followUpAfterSend(
 		messageRowId: string;
 		archived: boolean;
 	},
-	deps: { enabled?: typeof followUpEnabled; now?: Date } = {},
+	deps: { enabled?: typeof followUpEnabled; now?: Date; recordCase?: typeof recordFollowUpCase } = {},
 ): Promise<"armed" | "superseded" | "no-reply-expected" | "replied" | "resent" | "skipped"> {
 	const { row, messageRowId, archived } = f;
 	const r = row.rendered;
@@ -50,20 +66,50 @@ export async function followUpAfterSend(
 		typeof r.followUpText === "string" ? r.followUpText : String(r.text || (r.html ? htmlToText(String(r.html)) : ""));
 	const now = deps.now ?? new Date();
 	const sentAt = row.acceptedAt ?? now;
+	const userId = String(r.senderUserId ?? r.ownerId);
 	const force = parseFollowUpForce(r.followUpForce);
-	const verdict = detectFollowUp(text, sentAt);
+	const learned = await activeLearnedRules(db, String(r.workspaceId));
+	const verdict = detectFollowUp(text, sentAt, { learned });
+
+	// Un cas manque (vert force, heuristique non) ou un faux positif (rouge force, heuristique oui) s'enregistre
+	// pour l'apprentissage, avant le controle du fil : il s'apprend meme quand l'envoi n'arme rien. Une panne
+	// ici est journalisee et n'arrete jamais l'armement.
+	if ((force === "on" && !verdict.expectsReply) || (force === "off" && verdict.expectsReply)) {
+		const missed = force === "on";
+		try {
+			await (deps.recordCase ?? recordFollowUpCase)(db, {
+				workspaceId: String(r.workspaceId),
+				ownerId: userId,
+				ledgerId: row.id,
+				kind: missed ? "missed" : "false-positive",
+				text,
+				builtinReason: missed ? null : verdict.reason,
+			});
+		} catch (err: any) {
+			console.error("[follow-up] case record failed:", err?.message ?? err);
+		}
+		// Une regle apprise qui vient de se tromper repasse en revue (jamais si une regle integree a parle).
+		if (!missed && verdict.reason.startsWith(FOLLOW_UP_LEARNED_PREFIX)) {
+			try {
+				const rule = learnedFollowUpMatch(text, learned);
+				if (rule) await deactivateLearnedRule(db, rule.id, "false-positive");
+			} catch (err: any) {
+				console.error("[follow-up] learned rule deactivation failed:", err?.message ?? err);
+			}
+		}
+	}
 	const expects = force === "on" ? true : force === "off" ? false : verdict.expectsReply;
 	if (!expects) return "no-reply-expected";
 
-	if (!archived) return "skipped";
 	const [inbox] = await db
 		.select({ ownerId: mailboxes.ownerId })
 		.from(mailboxes)
 		.where(and(eq(mailboxes.identityId, identityId), eq(mailboxes.kind, "inbox")))
 		.limit(1);
 	if (!inbox) return "skipped";
+	if (!archived && !(await alreadyInArchive(identityId, sent.threadId))) return "skipped";
 	const enabled = deps.enabled ?? followUpEnabled;
-	if (!(await enabled(String(r.workspaceId), String(r.senderUserId ?? r.ownerId)))) return "skipped";
+	if (!(await enabled(String(r.workspaceId), userId))) return "skipped";
 
 	// Une reponse deja arrivee (envoi lent, retry) rend la relance sans objet.
 	const thread = await db
@@ -73,8 +119,9 @@ export async function followUpAfterSend(
 	const closed = followUpCloseReason(thread, await followUpOwnAddresses(db, inbox.ownerId), { sentMessageId: sent.messageId, sentAt });
 	if (closed) return closed;
 
-	// Etat force sans demande detectee : pas de motif de la detection, ni d'echeance citee.
-	const { dueAt, source } = followUpDueAt(sentAt, verdict.expectsReply ? verdict.dueDate : null, now);
+	// Etat force sans demande detectee : pas de motif de la detection, l'echeance citee dans le texte s'il y en a une.
+	const dueDate = verdict.expectsReply ? verdict.dueDate : followUpCitedDueDate(text, sentAt);
+	const { dueAt, source } = followUpDueAt(sentAt, dueDate, now);
 	const id = await armFollowUp(db, {
 		ownerId: inbox.ownerId,
 		identityId,

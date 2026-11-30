@@ -279,13 +279,15 @@ async function main() {
 		const { t, s } = await armed(w);
 		const date2 = new Date(SENT.getTime() + 3 * 86_400_000);
 		const s2 = await send(w, t.threadId, { date: date2, text: "Je relance : peux-tu me confirmer le rendez-vous ?" });
-		assert((await follow(s2, true)) === "armed", "nouvel envoi avec demande -> armed");
+		// Flux reel : le fil est deja en Archive, archiveAfterSend n'a rien a ranger ("skipped") et le fil compte comme archive.
+		const r2 = await flow(w, s2);
+		assert(r2.result === "skipped" && r2.follow === "armed", `nouvel envoi dans un fil deja archive : archive skipped, relance armed (${r2.result}, ${r2.follow})`);
 		const [old, next] = await linesOf(t.threadId);
 		assert(old.state === "cancelled" && old.closed_reason === "resent" && old.sent_message_id === s.messageId, `ancienne relance resent (${JSON.stringify(old)})`);
 		assert(next.state === "pending" && next.sent_message_id === s2.messageId, `nouvelle relance au nouveau message (${JSON.stringify(next)})`);
 		const due2 = followUpDueAt(date2, null, date2).dueAt;
 		assert(new Date(next.due_at).getTime() === due2.getTime() && due2.getTime() > new Date(old.due_at).getTime(), "nouvelle echeance, postee a 3 jours ouvres du nouvel envoi");
-		assert((await follow(s2, true)) === "armed" && (await linesOf(t.threadId)).length === 2, "rejeu du nouvel envoi : rien de plus");
+		assert((await flow(w, s2)).follow === "armed" && (await linesOf(t.threadId)).length === 2, "rejeu du nouvel envoi : rien de plus");
 
 		const w2 = await world("fu-flow-3b");
 		const first = await armed(w2);

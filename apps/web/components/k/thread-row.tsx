@@ -33,6 +33,8 @@ import { arrivedSinceRead, closeCompose, mailActions, setActiveThread, useMailSt
 import { refreshRowHover, useRowHot } from "@/components/k/row-hover";
 import { resolveRowOpen } from "@/components/k/open-prefs";
 import { lastSender, lastSenderLabel } from "@/lib/last-sender";
+import { noReplyMention } from "@/lib/follow-up-mention";
+import { useK } from "@/components/k/ui-context";
 import { getOpenPrefs, openTab, rememberSubject, tabFor } from "@/components/k/reader-tabs";
 
 type Props = {
@@ -64,6 +66,7 @@ export default function KThreadRow({
 	pinned,
 }: Props) {
 	const router = useRouter();
+	const k = useK();
 	// Epingles : expediteur et objet seulement, pour un bloc compact en tete de liste.
 	const showSnippet = useShowSnippet() && !pinned;
 	const isActive = useMailStore((s) => s.active === item.threadId);
@@ -125,6 +128,8 @@ export default function KThreadRow({
 	const snoozed = item.snoozedUntil && new Date(item.snoozedUntil).getTime() > Date.now();
 	// ss2i : archive avec une duree de vie, le fil part a la Corbeille a cette date.
 	const expiresAt = item.expiresAt ? new Date(item.expiresAt) : null;
+	// ss2i : fil revenu par la relance sans reponse, « Pas de reponse depuis le JJ/MM ».
+	const noReply = noReplyMention(item.noReplySince);
 
 	const threadUrl = kHref(`/w/${workspacePublicId}/dashboard/mail/${identityPublicId}/${activeMailbox.slug}/threads/${item.threadId}`);
 
@@ -280,6 +285,7 @@ export default function KThreadRow({
 						<span className="k-row-meta flex items-center gap-1.5 transition-opacity">
 							{pinned && <IconPinnedFilled size={13} className="text-k-accent" aria-label="Épinglé" />}
 							{item.hasAttachments && <Paperclip className="h-3.5 w-3.5 text-k-ink-3" />}
+							{noReply && <span className="text-[11.5px] tabular-nums text-k-warn">{k(noReply.en, noReply.fr)}</span>}
 							{expiresAt && (
 								<span
 									className="text-[11.5px] tabular-nums text-k-warn"

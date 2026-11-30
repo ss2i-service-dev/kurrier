@@ -48,6 +48,8 @@ import { DraftSendBadge, DraftTimesLabel, isSendingDraft } from "@/components/ma
 
 import { LAST_VIEWED_CLASS } from "@/lib/list-return";
 import { lastSenderLabel } from "@/lib/last-sender";
+import { noReplyMention } from "@/lib/follow-up-mention";
+import { useK } from "@/components/k/ui-context";
 export default function WebmailListItem({
 	mailboxThreadItem,
 	activeMailbox,
@@ -135,7 +137,8 @@ export default function WebmailListItem({
 			};
 		}
 
-		if (item.unsnoozedAt) {
+		// ss2i : un fil revenu par la relance a aussi unsnoozed_at ; sa mention remplace le badge.
+		if (item.unsnoozedAt && !item.noReplySince) {
 			const ageMs = now - new Date(item.unsnoozedAt).getTime();
 			const showWindowMs = 60 * 60 * 1000;
 
@@ -157,6 +160,8 @@ export default function WebmailListItem({
 	}
 
 	const router = useRouter();
+	const k = useK();
+	const noReply = noReplyMention(mailboxThreadItem.noReplySince);
 
 	const date = new Date(mailboxThreadItem.lastActivityAt || Date.now());
 	const dateLabel = formatDateLabel(date);
@@ -369,6 +374,12 @@ export default function WebmailListItem({
 					)}
 					{/* ss2i : archive avec une duree de vie, le fil part a la Corbeille a cette date. */}
 					<ExpiryMention expiresAt={mailboxThreadItem.expiresAt} />
+					{/* ss2i : fil revenu par la relance sans reponse. */}
+					{noReply && (
+						<span className="whitespace-nowrap text-xs font-normal tabular-nums text-orange-600 dark:text-orange-400">
+							{k(noReply.en, noReply.fr)}
+						</span>
+					)}
 					{/*<time className="whitespace-nowrap text-sm text-foreground">*/}
 					{/*	{dateLabel}*/}
 					{/*</time>*/}

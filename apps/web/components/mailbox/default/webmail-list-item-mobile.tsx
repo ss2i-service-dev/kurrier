@@ -18,6 +18,8 @@ import { useDynamicContext } from "@/hooks/use-dynamic-context";
 import { toast } from "sonner";
 import { moveWithUndo } from "@/lib/pending-moves";
 import ExpiryMention from "@/components/mailbox/default/expiry-mention";
+import { noReplyMention } from "@/lib/follow-up-mention";
+import { useK } from "@/components/k/ui-context";
 import { useShowSnippet } from "@/components/mailbox/default/list-preview-context";
 import LabelRowTag from "@/components/dashboard/labels/label-row-tag";
 
@@ -44,6 +46,8 @@ export default function WebmailListItemMobile({
 }: Props) {
 	const showSnippet = useShowSnippet();
 	const router = useRouter();
+	const k = useK();
+	const noReply = noReplyMention(mailboxThreadItem.noReplySince);
 
 	const dateLabel = (() => {
 		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -232,6 +236,11 @@ export default function WebmailListItemMobile({
 			{/* meta */}
 			<div className="ml-auto flex flex-col items-end justify-start gap-1 text-right">
 				<ExpiryMention expiresAt={mailboxThreadItem.expiresAt} />
+				{noReply && (
+					<span className="whitespace-nowrap text-xs font-normal tabular-nums text-orange-600 dark:text-orange-400">
+						{k(noReply.en, noReply.fr)}
+					</span>
+				)}
 				<time className="whitespace-nowrap text-sm text-foreground">
 					{dateLabel}
 				</time>

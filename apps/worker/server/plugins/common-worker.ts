@@ -9,6 +9,7 @@ import { and, isNull, lte } from "drizzle-orm";
 import { processRules } from "../../lib/rules/rules-processor";
 import { runExpiryTick } from "../../lib/mail-expiry";
 import { runCleanupTick } from "../../lib/mail-cleanup";
+import { runFollowUpTick } from "../../lib/mail-follow-up";
 import typesense from "../../lib/get-typesense";
 
 export default defineNitroPlugin(async (nitroApp) => {
@@ -90,6 +91,16 @@ export default defineNitroPlugin(async (nitroApp) => {
 					});
 					return { success: true, ...res };
 				}
+				// ss2i (relance sans reponse) : relances dues -> un job mail:move (retour en Inbox) par
+				// dossier Archive, dans la file du smtp-worker ; relances caduques closes.
+				case "mail:followup-tick": {
+					const { smtpQueue } = await getRedis();
+					const res = await runFollowUpTick({
+						now: new Date(),
+						enqueue: (name, data, opts) => smtpQueue.add(name, data, opts),
+					});
+					return { success: true, ...res };
+				}
 				default:
 					return { success: true };
 			}
@@ -129,6 +140,19 @@ export default defineNitroPlugin(async (nitroApp) => {
 		"cleanup-tick-scheduler",
 		{ every: 15 * 60 * 1000 },
 		"mail:cleanup-tick",
+		{},
+		{
+			removeOnComplete: true,
+			removeOnFail: false,
+			attempts: 1,
+		},
+		{ override: true },
+	);
+
+	await scheduler.upsertJobScheduler(
+		"followup-tick-scheduler",
+		{ every: 15 * 60 * 1000 },
+		"mail:followup-tick",
 		{},
 		{
 			removeOnComplete: true,

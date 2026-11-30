@@ -71,6 +71,7 @@ import { upsertContactsFromOutgoing } from "../../lib/outgoing-contacts";
 import { ingestRecipientStats } from "../../lib/recipient-stats";
 import { deleteDraft } from "../../lib/drafts/draft-service";
 import { archiveAfterSend } from "../../lib/sent-archive";
+import { followUpAfterSend } from "../../lib/follow-up-arm";
 import { ownerEmailAddresses } from "../../lib/message-payload-parser";
 import { allowedAttachmentKeys, originalUsableBy } from "../../lib/send-guards";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
@@ -540,6 +541,8 @@ export default defineNitroPlugin(async (nitroApp) => {
 					console.error(`[send-mail] ${row.id} ${label} failed:`, err?.message ?? err);
 				}
 			};
+			// Pose par le step archive (le fil a quitte l'Inbox), lu par le step follow-up.
+			let archived = false;
 			await step("eml", async () => {
 				const [msg] = await db
 					.select({ ownerId: messages.ownerId, mailboxId: messages.mailboxId, rawStorageKey: messages.rawStorageKey })
@@ -626,10 +629,15 @@ export default defineNitroPlugin(async (nitroApp) => {
 			// ss2i : un reply ou un forward accepte range le fil (archive-apres-envoi). Hors de
 			// `inserted` : le rejeu apres une copie IMAP arrivee avant est sans effet (plus de ligne
 			// Inbox, jobId stable). Le resultat de archiveAfterSend (queued / kept / ...) dit si le fil
-			// a quitte l'Inbox : point d'accroche de la relance sans reponse.
+			// a quitte l'Inbox : entree de la relance sans reponse.
 			await step("archive", async () => {
 				const q = await getRedis();
-				await archiveAfterSend({ row, messageRowId }, { queues: q, ownAddresses: ownerEmailAddresses });
+				archived = (await archiveAfterSend({ row, messageRowId }, { queues: q, ownAddresses: ownerEmailAddresses })) === "queued";
+			});
+			// ss2i : relance sans reponse (archive-apres-envoi, MT21). Detection pure et synchrone sur le texte
+			// redige, aucun job ni LLM ; step isole, une panne est journalisee et ne rejoue jamais l'envoi.
+			await step("follow-up", async () => {
+				await followUpAfterSend({ row, messageRowId, archived });
 			});
 			// ss2i : un envoi parti d'un brouillon le supprime (base, puis IMAP par le job
 			// draft:delete). Un envoi annule ou en echec le laisse en place.

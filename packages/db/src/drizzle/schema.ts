@@ -2184,3 +2184,62 @@ export const threadFollowups = pgTable(
 		}),
 	],
 ).enableRLS();
+
+// ss2i : cas de correction de la detection de relance et regles apprises (migration 014,
+// docs/plans/archive-apres-envoi.md partie 18). Le worker cree le cas hors RLS : pas de policy INSERT ;
+// le proprietaire lit, modifie et supprime ; les regles `active` d'un workspace se lisent hors RLS.
+export const followUpCases = pgTable(
+	"follow_up_cases",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		workspaceId: uuid("workspace_id")
+			.references(() => workspaces.id, { onDelete: "cascade" })
+			.notNull(),
+		ownerId: uuid("owner_id")
+			.references(() => users.id, { onDelete: "cascade" })
+			.notNull(),
+		ledgerId: text("ledger_id").notNull(),
+		kind: text("kind").notNull(),
+		excerpt: text("excerpt").notNull(),
+		builtinReason: text("builtin_reason"),
+		llmState: text("llm_state").notNull().default("none"),
+		llmClaimedAt: timestamp("llm_claimed_at", { withTimezone: true }),
+		explanation: text("explanation"),
+		rulePattern: text("rule_pattern"),
+		ruleLang: text("rule_lang"),
+		ruleState: text("rule_state").notNull().default("none"),
+		ruleNote: text("rule_note"),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+	},
+	(t) => [
+		uniqueIndex("ux_follow_up_cases_ledger").on(t.ledgerId),
+		index("ix_follow_up_cases_owner").on(t.ownerId, t.createdAt),
+		index("ix_follow_up_cases_rules")
+			.on(t.workspaceId)
+			.where(sql`${t.ruleState} = 'active'`),
+		index("ix_follow_up_cases_todo")
+			.on(t.ownerId)
+			.where(sql`${t.llmState} = 'todo'`),
+		check("follow_up_cases_kind_check", sql`${t.kind} IN ('missed', 'false-positive')`),
+		check("follow_up_cases_llm_state_check", sql`${t.llmState} IN ('none', 'todo', 'running', 'done', 'failed')`),
+		check("follow_up_cases_rule_state_check", sql`${t.ruleState} IN ('none', 'active', 'review')`),
+		check("follow_up_cases_rule_check", sql`${t.ruleState} = 'none' OR ${t.rulePattern} IS NOT NULL`),
+		pgPolicy("follow_up_cases_select_owner", {
+			for: "select",
+			to: "kurrier",
+			using: sql`${t.ownerId} = ${authUid}`,
+		}),
+		pgPolicy("follow_up_cases_update_owner", {
+			for: "update",
+			to: "kurrier",
+			using: sql`${t.ownerId} = ${authUid}`,
+			withCheck: sql`${t.ownerId} = ${authUid}`,
+		}),
+		pgPolicy("follow_up_cases_delete_owner", {
+			for: "delete",
+			to: "kurrier",
+			using: sql`${t.ownerId} = ${authUid}`,
+		}),
+	],
+).enableRLS();

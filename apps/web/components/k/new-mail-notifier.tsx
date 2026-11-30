@@ -13,7 +13,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { followUpDayLabel } from "@common/follow-up";
 import { kInboxPulse } from "@/lib/actions/k-pulse";
-import { explainNextFollowUpCase } from "@/lib/actions/follow-up-explain";
 import { followUpLearnToast, followUpToastDue } from "@/lib/follow-up-toast";
 import { pulseRefreshReason, type PulseSnapshot } from "@/lib/pulse-refresh";
 import { tabSectionOf, tabTitle } from "@/lib/tab-identity";
@@ -252,11 +251,14 @@ export default function KNewMailNotifier({ nouvelle }: { nouvelle: boolean }) {
 				}
 				followUpKey.current = fu ? fu.key : null;
 				// Cas « Reponse attendue ? » en attente d'explication : un seul appel a la fois dans cet onglet,
-				// lance sans attendre pour ne jamais retarder le pouls (la prise cote serveur est unique).
+				// lance sans attendre pour ne jamais retarder le pouls (la prise cote serveur est unique). Par fetch et
+				// non par action serveur : Next serialise les actions d'un onglet, l'appel du LLM (20 s) les retarderait.
 				if (res.followUpCaseTodo && !explaining.current) {
 					explaining.current = true;
-					explainNextFollowUpCase()
+					fetch("/api/follow-up/explain", { method: "POST" })
+						.then((r) => (r.ok ? r.json() : null))
 						.then((o) => {
+							if (!o) return;
 							const msg = followUpLearnToast(o);
 							if (msg) toast(nouvelleRef.current ? msg.fr : msg.en, { position: "bottom-center" });
 						})

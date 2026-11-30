@@ -49,9 +49,21 @@ assert.match(notifier, /Fil archivé, relance le/);
 assert.match(notifier, /Conversation archived, follow-up on/);
 assert.match(notifier, /followUpDayLabel\(/);
 assert.match(notifier, /followUpCaseTodo/);
-assert.match(notifier, /explainNextFollowUpCase\(/);
+// Next 16 serialise les actions serveur d'un onglet (sequential-call-server) : l'appel du LLM (20 s) retarderait
+// le pouls suivant, l'envoi et la sauvegarde du brouillon. L'explication passe donc par un route handler en fetch.
+assert.doesNotMatch(notifier, /follow-up-explain"/, "le notifier n'importe pas l'action serveur");
+assert.doesNotMatch(notifier, /explainNextFollowUpCase/);
+assert.match(notifier, /fetch\("\/api\/follow-up\/explain", \{ method: "POST"/);
 assert.match(notifier, /followUpLearnToast\(/);
 assert.match(notifier, /explaining\.current/, "garde d'appel en cours par onglet");
 assert.match(notifier, /finally/);
+
+const route = readFileSync(join(root, "app/api/follow-up/explain/route.ts"), "utf8");
+assert.match(route, /export async function POST/);
+assert.match(route, /isSignedIn\(\)/);
+assert.match(route, /status: 401/, "401 sans session");
+assert.match(route, /explainNextFollowUpCase\(\)/);
+assert.match(route, /Cache-Control/);
+assert.doesNotMatch(route, /excerpt/, "jamais d'extrait de mail dans la reponse");
 
 console.log("follow-up-toast : ok");

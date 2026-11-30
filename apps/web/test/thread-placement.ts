@@ -67,6 +67,21 @@ test("page classique : `here` passe a fetchThreadExpiry, KExpiryNotice et Thread
 	assert.match(s, /moved && <KMovedNotice/);
 });
 
+test("nouvelle interface (components/k/thread-page.tsx, rendu par les deux routes @thread) : `here` partout, KMovedNotice en tete", () => {
+	const s = code("components/k/thread-page.tsx");
+	assert.match(s, /pickMovedPlacement\(\s*activeMailbox\.id,\s*await fetchThreadPlacements\(\s*threadId,\s*activeMailbox\.identityId\s*\)\s*\)/);
+	assert.match(s, /const here = moved\?\.mailboxId \?\? activeMailbox\.id/);
+	assert.match(s, /const hereKind = moved\?\.kind \?\? String\(activeMailbox\.kind\)/);
+	assert.match(s, /fetchThreadExpiry\(threadId, here\)/);
+	assert.match(s, /<KExpiryNotice[^>]*mailboxId=\{here\}/);
+	assert.equal((s.match(/activeMailboxId=\{here\}/g) ?? []).length, 3, "ThreadProvider, ThreadToolbar et KThreadItem");
+	assert.equal((s.match(/activeMailboxKind=\{hereKind\}/g) ?? []).length, 2, "ThreadProvider et ThreadToolbar");
+	assert.match(s, /inboxIdForSpam\(identityMailboxes, here\)/);
+	assert.doesNotMatch(s, /activeMailboxId=\{activeMailbox\.id\}/);
+	assert.doesNotMatch(s, /activeMailboxKind=\{String\(activeMailbox\.kind\)\}/);
+	assert.match(s, /moved && <KMovedNotice/);
+});
+
 test("fetchThreadPlacements : client RLS, dossiers de l'identite, erreur -> liste vide", () => {
 	const s = code("lib/actions/thread-placement.ts");
 	assert.match(s, /rlsClient\(\)/);

@@ -147,6 +147,79 @@ test("un motif a compiler : l'activation refuse ce que compileLearnedRule refuse
 	assert.equal(compileLearnedRule("*"), null);
 });
 
+// MT41 : liste « Cas non detectes » et regles apprises dans les reglages (lecture des sources).
+const LIST = "components/mailbox/settings/settings-follow-up-cases.tsx";
+const PAGE = "app/[locale]/w/[wPublicId]/dashboard/(unified)/(mail)/mail/[identityPublicId]/settings/page.tsx";
+
+test("liste des cas : composant client, actions du serveur, router.refresh() en succes", () => {
+	const s = code(LIST);
+	assert.match(s, /^"use client";/);
+	for (const n of ["activateFollowUpRule", "deactivateFollowUpRule", "deleteFollowUpCase"]) {
+		assert.match(s, new RegExp(`import \\{[^}]*\\b${n}\\b[^}]*\\} from "@/lib/actions/follow-up-cases"`), n);
+	}
+	assert.match(s, /router\.refresh\(\)/);
+	assert.match(s, /followUpDayLabel/, "date JJ/MM");
+});
+
+test("liste des cas : libelles francais du plan", () => {
+	const s = src(LIST);
+	for (const t of [
+		"Cas non détectés",
+		"Messages où vous avez corrigé le bouton « Réponse attendue ? ».",
+		"Demande manquée",
+		"Faux positif : ",
+		"Règle active",
+		"À revoir",
+		"ne déclenche pas sur ce message",
+		"déclenche aussi sur : ",
+		"désactivée",
+		"désactivée après un faux positif",
+		"Analyse en attente",
+		"Analyse indisponible",
+		"Activer",
+		"Supprimer",
+		"Règles apprises du workspace",
+		"Désactiver",
+		"Aucun cas pour l'instant.",
+	]) {
+		assert.ok(s.includes(t), t);
+	}
+	for (const t of ["Undetected cases", "Missed request", "False positive: ", "Active rule", "To review", "Analysis pending", "Analysis unavailable", "Activate", "Delete", "Learned rules of the workspace", "Disable", "No case yet."]) {
+		assert.ok(s.includes(t), t);
+	}
+});
+
+test("liste des cas : Activer seulement pour l'etat 'review', motif en police a chasse fixe", () => {
+	const s = code(LIST);
+	assert.match(s, /ruleState === "review"/);
+	assert.match(s, /font-mono/);
+	assert.match(s, /llmState === "todo" \|\| [\w.]*llmState === "running"|"todo", "running"/);
+	assert.match(s, /llmState === "failed"/);
+});
+
+test("liste des cas : chaque action a son etat en cours, try/catch/finally et toast d'echec", () => {
+	const s = code(LIST);
+	assert.match(s, /try \{/);
+	assert.match(s, /catch/);
+	assert.match(s, /finally/);
+	assert.match(s, /toast\.error\(/);
+	assert.match(s, /loading=\{/, "etat en cours visible sur le bouton");
+});
+
+test("liste des cas : la note d'une regle a revoir est traduite", () => {
+	const s = code(LIST);
+	for (const n of ["no-match", "negative:", "disabled", "false-positive"]) assert.ok(s.includes(n), n);
+});
+
+test("page des reglages : lit les cas et les regles, rend le composant sous SettingsComposeStyle", () => {
+	const s = code(PAGE);
+	assert.match(s, /listFollowUpCases\(\)/);
+	assert.match(s, /listLearnedFollowUpRules\(\)/);
+	assert.match(s, /<SettingsFollowUpCases cases=\{[^}]+\} rules=\{[^}]+\} \/>/);
+	assert.ok(s.indexOf("<SettingsComposeStyle") < s.indexOf("<SettingsFollowUpCases"), "sous SettingsComposeStyle");
+	assert.match(s, /<SettingsComposeStyle[^>]*followUpOnSend=\{followUpOnSend\}/, "le Switch de MT24 reste en place");
+});
+
 if (failed) {
 	console.error(`${failed} test(s) en echec`);
 	process.exit(1);

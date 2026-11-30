@@ -11,6 +11,8 @@ import { rfcStyleEnabled } from "@/lib/actions/rfc-style";
 import { undoSendSeconds } from "@/lib/actions/undo-send";
 import { archiveOnSendEnabled } from "@/lib/actions/archive-on-send";
 import { followUpOnSendEnabled } from "@/lib/actions/follow-up";
+import SettingsFollowUpCases from "@/components/mailbox/settings/settings-follow-up-cases";
+import { listFollowUpCases, listLearnedFollowUpRules } from "@/lib/actions/follow-up-cases";
 import SettingsInterface from "@/components/mailbox/settings/settings-interface";
 import { interfaceMode, isNouvelleInterface } from "@/lib/actions/interface-pref";
 import { FormState, handleAction } from "@schema";
@@ -48,6 +50,9 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
     const archiveOnSend = await archiveOnSendEnabled(identity.id);
     // ss2i : relance sans reponse des fils archives apres envoi (par utilisateur, cote serveur).
     const followUpOnSend = await followUpOnSendEnabled();
+    // ss2i : cas corriges sur le bouton « Reponse attendue ? » (les siens) et regles apprises du workspace.
+    const followUpCaseList = await listFollowUpCases();
+    const followUpRuleList = await listLearnedFollowUpRules();
 
     const updateName = async (_prev: FormState, formData: FormData): Promise<FormState> => {
         "use server";
@@ -96,6 +101,7 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
         <SettingsSignature updateSignature={updateSignature} identity={identity} />
         <SettingsUnreadPanel enabled={unreadPanelOn} listPreview={listPreview} threadOrder={conversationOrder} listUnderThread={listUnder} />
         <SettingsComposeStyle enabled={rfcStyle} undoSeconds={undoSeconds} archiveOnSend={archiveOnSend} followUpOnSend={followUpOnSend} identityId={identity.id} />
+        <SettingsFollowUpCases cases={followUpCaseList} rules={followUpRuleList} />
         <SettingsInterface mode={uiMode} />
     </>
 }

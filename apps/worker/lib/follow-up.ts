@@ -75,9 +75,14 @@ export type CloseFollowUps = {
 // Clot les relances `pending` qui repondent a tous les filtres fournis ; sans filtre de selection
 // (ids, identityId, threadIds, ownerId), rend 0 : jamais « tout clore » par oubli. Rend le nombre de relances closes.
 export async function closeFollowUps(dbh: Dbh, o: CloseFollowUps): Promise<number> {
-	if (o.ids && !o.ids.length) return 0;
-	if (o.threadIds && !o.threadIds.length) return 0;
-	if (!o.ids && !o.identityId && !o.threadIds && !o.ownerId) return 0;
+	return (await closeFollowUpRows(dbh, o)).length;
+}
+
+// Meme cloture, rend les relances closes (id, fil) : de quoi les rouvrir si l'operation qui les a closes echoue.
+export async function closeFollowUpRows(dbh: Dbh, o: CloseFollowUps): Promise<{ id: string; threadId: string }[]> {
+	if (o.ids && !o.ids.length) return [];
+	if (o.threadIds && !o.threadIds.length) return [];
+	if (!o.ids && !o.identityId && !o.threadIds && !o.ownerId) return [];
 	const res = await dbh.execute(sql`
 		update thread_followups set state = 'cancelled', closed_reason = ${o.reason}, closed_at = now(), updated_at = now()
 		where state = 'pending'
@@ -86,7 +91,7 @@ export async function closeFollowUps(dbh: Dbh, o: CloseFollowUps): Promise<numbe
 		${o.threadIds ? sql`and thread_id = any(${`{${o.threadIds.join(",")}}`}::uuid[])` : sql``}
 		${o.exceptSentMessageId ? sql`and sent_message_id <> ${o.exceptSentMessageId}` : sql``}
 		${o.ownerId ? sql`and owner_id = ${o.ownerId}::uuid` : sql``}
-		returning id
+		returning id, thread_id
 	`);
-	return rowsOf(res).length;
+	return rowsOf(res).map((r) => ({ id: String(r.id), threadId: String(r.thread_id) }));
 }

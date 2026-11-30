@@ -37,6 +37,8 @@ class FakeImap {
 	authenticated = true;
 	usable = true;
 	refuseMove = false;
+	// Si pose : seuls ces UID sont deplaces, les autres restent dans la source (MOVE partiel, sans erreur).
+	moveOnly: Set<number> | null = null;
 	selected = "";
 	folders = new Map<string, Folder>();
 	capabilities = new Map<string, boolean>();
@@ -85,7 +87,7 @@ class FakeImap {
 		const d = this.folders.get(dest)!;
 		const uidMap = new Map<number, number>();
 		for (const u of [...uids].sort((a, b) => a - b)) {
-			if (!s.msgs.has(u)) continue;
+			if (!s.msgs.has(u) || (this.moveOnly && !this.moveOnly.has(u))) continue;
 			const nu = d.uidNext++;
 			d.msgs.set(nu, s.msgs.get(u)!);
 			s.msgs.delete(u);
@@ -498,6 +500,81 @@ async function main() {
 		const n = await db.select({ id: messages.id }).from(messages).where(and(inArray(messages.threadId, ids), eq(messages.seen, false)));
 		assert(n.length === 2, `un message non lu par fil (${n.length})`);
 		moveMailTestHooks.enqueue = null;
+	}
+
+	console.log("# MOVE IMAP partiel (un message deplace, l'autre reste dans l'Archive) : relance non remise pending, retour fini par un move sans followUp");
+	{
+		const g = await createUserFixture("fu-move-split");
+		const arch = await folderOf(g, "archive", "Archive");
+		await db.insert(mailboxSync).values({ identityId: g.identity.id, mailboxId: arch.id, uidValidity: BigInt(1), lastSeenUid: 10 });
+		const a = await armed(g, arch.id, PAST, { uids: [1, 2] });
+		const imap = new FakeImap({
+			Archive: { uidNext: 11, msgs: [[1, a.firstMid], [2, a.sentMid]] },
+			Inbox: { uidNext: 50, msgs: [] },
+		});
+		const on = new Map([[g.identity.id, imap as unknown as ImapFlow]]);
+		const calls: Array<{ name: string; data: any; opts: any }> = [];
+		moveMailTestHooks.enqueue = async (name: string, data: any, opts: any) => void calls.push({ name, data, opts });
+
+		imap.moveOnly = new Set([1]);
+		const err = await run(moveMail(job([a.threadId], arch.id, g.inbox.id, { moveImap: true }), on));
+		assert(!!err, `MOVE partiel : le job echoue pour etre rejoue (${err})`);
+		const split = await db.select({ id: messages.id, mailboxId: messages.mailboxId }).from(messages).where(eq(messages.threadId, a.threadId));
+		assert(
+			split.find((m) => m.id === a.firstId)?.mailboxId === g.inbox.id && split.find((m) => m.id === a.sentId)?.mailboxId === arch.id,
+			`MOVE partiel : le fil est coupe en deux (${JSON.stringify(split)})`,
+		);
+		const s = await fuOf(a.id);
+		assert(s.state === "fired" && !!s.closed_at, `MOVE partiel : relance non remise pending, le fil a une ligne Inbox (${JSON.stringify(s)})`);
+		const finish = calls.filter((c) => c.name === "mail:move");
+		assert(
+			finish.length === 1 &&
+				JSON.stringify(finish[0].data.threadIds) === JSON.stringify([a.threadId]) &&
+				finish[0].data.mailboxId === arch.id &&
+				finish[0].data.toMailboxId === g.inbox.id &&
+				finish[0].data.op === "move" &&
+				!finish[0].data.followUp,
+			`MOVE partiel : move sans followUp mis en file pour les messages restes en Archive (${JSON.stringify(calls.map((c) => [c.name, c.data]))})`,
+		);
+		assert(!calls.some((c) => c.name === "mail:set-flags"), "MOVE partiel : dernier message reste en Archive, aucun mail:set-flags");
+
+		const errReplay = await run(moveMail(job([a.threadId], arch.id, g.inbox.id, { moveImap: true }), on));
+		assert(!errReplay && (await fuOf(a.id)).state === "fired", `rejeu du job marque : rien a faire, relance toujours fired (${errReplay})`);
+
+		imap.moveOnly = null;
+		const errFinish = await run(moveMail(finish[0].data, on));
+		assert(!errFinish, `move de fin : aucune exception (${errFinish})`);
+		const bx = await boxesOf(a.threadId);
+		assert(bx.length === 2 && bx.every((x) => x === g.inbox.id) && !(await rowOf(a.threadId, arch.id)) && (await rowOf(a.threadId, g.inbox.id))?.messageCount === 2, `fil entier en Inbox (${JSON.stringify(bx)})`);
+		moveMailTestHooks.enqueue = null;
+	}
+
+	console.log("# move manuel depuis l'Archive, MOVE IMAP refuse : relance close moved rouverte avec le fil remis en Archive");
+	{
+		const h = await createUserFixture("fu-move-manual");
+		const arch = await folderOf(h, "archive", "Archive");
+		const proj = await folderOf(h, "custom", "Projets");
+		await db.insert(mailboxSync).values({ identityId: h.identity.id, mailboxId: arch.id, uidValidity: BigInt(1), lastSeenUid: 10 });
+		const a = await armed(h, arch.id, FUTURE, { uids: [1, 2] });
+		const imap = new FakeImap({
+			Archive: { uidNext: 11, msgs: [[1, a.firstMid], [2, a.sentMid]] },
+			Projets: { uidNext: 50, msgs: [] },
+		});
+		const on = new Map([[h.identity.id, imap as unknown as ImapFlow]]);
+		const manual = { threadId: a.threadId, threadIds: [a.threadId], mailboxId: arch.id, op: "move" as const, toMailboxId: proj.id, moveImap: true };
+
+		imap.refuseMove = true;
+		const err = await run(moveMail(manual, on));
+		assert(!!err, `MOVE refuse : le job echoue pour etre rejoue (${err})`);
+		const bx = await boxesOf(a.threadId);
+		assert(bx.length === 2 && bx.every((x) => x === arch.id) && (await rowOf(a.threadId, arch.id))?.messageCount === 2, "MOVE refuse : fil remis en Archive en base");
+		let s = await fuOf(a.id);
+		assert(s.state === "pending" && s.closed_reason === null && s.closed_at === null, `MOVE refuse : relance rouverte (${JSON.stringify(s)})`);
+
+		imap.refuseMove = false;
+		const err2 = await run(moveMail(manual, on));
+		s = await fuOf(a.id);
+		assert(!err2 && s.state === "cancelled" && s.closed_reason === "moved", `rejeu accepte : relance close moved (${err2}) (${JSON.stringify(s)})`);
 	}
 }
 

@@ -796,6 +796,11 @@ export const mailboxThreads = pgTable(
 		// seulement par mail:move (op archive), annulee par moveMail, le trigger etoile et l'upsert INBOX.
 		expiresAt: timestamp("expires_at", { withTimezone: true }),
 
+		// ss2i (ss2i_013) : date d'envoi du message resté sans réponse, pour la mention de la ligne de
+		// liste. Posée au retour d'une relance, effacée par le trigger ss2i_mbth_no_reply_guard quand
+		// message_count augmente ou que la ligne change de dossier.
+		noReplySince: timestamp("no_reply_since", { withTimezone: true }),
+
 		workspaceId: uuid("workspace_id")
 			.references(() => workspaces.id)
 			.notNull()
@@ -2124,6 +2129,58 @@ export const cleanupRules = pgTable(
 			to: "kurrier",
 			using: sql`${t.ownerId} = ${authUid} OR exists (select 1 from identities i where i.id = ${t.identityId} and i.owner_id = ${authUid})`,
 			withCheck: sql`${t.ownerId} = ${authUid} AND exists (select 1 from identities i where i.id = ${t.identityId} and i.owner_id = ${authUid}) AND (${t.mailboxId} IS NULL OR exists (select 1 from mailboxes m where m.id = ${t.mailboxId} and m.identity_id = ${t.identityId}))`,
+		}),
+	],
+).enableRLS();
+
+// ss2i : relance sans reponse (migration 013, docs/plans/archive-apres-envoi.md partie 9). Une relance
+// `pending` par (identite, fil) ; le worker ecrit hors RLS, le web lit et modifie (date, annulation) sans
+// creer ni supprimer : pas de policy INSERT ni DELETE.
+export const threadFollowups = pgTable(
+	"thread_followups",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		ownerId: uuid("owner_id")
+			.references(() => users.id, { onDelete: "cascade" })
+			.notNull(),
+		identityId: uuid("identity_id")
+			.references(() => identities.id, { onDelete: "cascade" })
+			.notNull(),
+		threadId: uuid("thread_id")
+			.references(() => threads.id, { onDelete: "cascade" })
+			.notNull(),
+		sentMessageId: text("sent_message_id").notNull(),
+		sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
+		dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+		dueSource: text("due_source").notNull().default("default"),
+		reason: text("reason"),
+		state: text("state").notNull().default("pending"),
+		closedReason: text("closed_reason"),
+		closedAt: timestamp("closed_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+	},
+	(t) => [
+		uniqueIndex("ux_thread_followups_pending")
+			.on(t.identityId, t.threadId)
+			.where(sql`${t.state} = 'pending'`),
+		index("ix_thread_followups_due")
+			.on(t.dueAt)
+			.where(sql`${t.state} = 'pending'`),
+		index("ix_thread_followups_thread").on(t.threadId),
+		index("ix_thread_followups_owner").on(t.ownerId, t.createdAt),
+		check("thread_followups_state_check", sql`${t.state} IN ('pending', 'fired', 'cancelled')`),
+		check("thread_followups_due_source_check", sql`${t.dueSource} IN ('default', 'mail', 'user')`),
+		pgPolicy("thread_followups_select_owner", {
+			for: "select",
+			to: "kurrier",
+			using: sql`${t.ownerId} = ${authUid}`,
+		}),
+		pgPolicy("thread_followups_update_owner", {
+			for: "update",
+			to: "kurrier",
+			using: sql`${t.ownerId} = ${authUid}`,
+			withCheck: sql`${t.ownerId} = ${authUid}`,
 		}),
 	],
 ).enableRLS();

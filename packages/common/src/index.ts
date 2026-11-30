@@ -23,3 +23,4 @@ export * from "./cleanup-store";
 export * from "./cleanup-eligible";
 export * from "./cleanup-match";
 export * from "./sent-archive";
+export * from "./follow-up";

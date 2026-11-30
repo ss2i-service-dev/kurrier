@@ -59,6 +59,11 @@ type MoveJob = {
 	// dossier archive vers l'Inbox de la meme identite seulement) ; relances relues au debut puis sous
 	// verrou, reponses relues apres le move. messageIds et expiresAt ignores.
 	followUp?: boolean;
+	// ss2i (archive-apres-envoi) : move de fin d'un fil relance coupe en deux par un MOVE partiel (job sans
+	// followUp, poste par moveMail) : par fil, l'envoi de la relance (la mention est reposee sur la ligne
+	// Inbox apres le move, le trigger l'efface quand le fil grossit) et le message a marquer non lu sur le
+	// serveur (mail:set-flags apres le move).
+	finish?: Array<{ threadId: string; sentAt: string; messageId: string }>;
 };
 
 // Job du tick : l'echeance a change entre la verification du debut et la transaction. Tout job : un
@@ -337,9 +342,13 @@ export const moveMail = async (
 	let ruleBoxes: string[] = [];
 	let cleanupLeft: string[] = [];
 	// ss2i (archive-apres-envoi) : fil relance revenu -> id de sa relance passee fired et message passe non lu.
-	let fired = new Map<string, { followUpId: string; messageId: string }>();
+	let fired = new Map<string, { followUpId: string; messageId: string; sentAt: Date }>();
 	// ss2i (archive-apres-envoi) : fil -> relance close `moved` par ce job (move manuel depuis l'Archive).
 	let movedFollowUps = new Map<string, string>();
+	// Entrees du move de fin valides (fil du job, date lisible) ; jamais pour un job marque followUp.
+	const finishEntries = followUp
+		? []
+		: (Array.isArray(data.finish) ? data.finish : []).filter((e) => ids.includes(e?.threadId) && !isNaN(new Date(e.sentAt).getTime()));
 	if (moveMailTestHooks.beforeTx) await moveMailTestHooks.beforeTx();
 	const expiryChanged = await db.transaction(async (tx) => {
 		fired = new Map();
@@ -544,7 +553,7 @@ export const moveMail = async (
 					if (!last) continue;
 					await tx.update(messages).set({ seen: false, updatedAt: new Date() }).where(eq(messages.id, last.id));
 					await refreshThreadIn(tx, f.threadId, destMailboxRow.id);
-					fired.set(f.threadId, { followUpId: f.id, messageId: last.id });
+					fired.set(f.threadId, { followUpId: f.id, messageId: last.id, sentAt: f.sentAt });
 				}
 				await tx.execute(sql`
 					update mailbox_threads mt
@@ -553,6 +562,14 @@ export const moveMail = async (
 					where f.id = any(${fireIds}::uuid[]) and mt.thread_id = f.thread_id and mt.mailbox_id = ${destMailboxRow.id}::uuid
 				`);
 			}
+		}
+		// ss2i (archive-apres-envoi) : move de fin d'un fil relance coupe en deux : la ligne Inbox a grossi (le
+		// trigger a efface la mention), elle la retrouve en dernier.
+		for (const e of finishEntries) {
+			await tx.execute(sql`
+				update mailbox_threads set no_reply_since = ${e.sentAt}::timestamptz, updated_at = now()
+				where thread_id = ${e.threadId}::uuid and mailbox_id = ${destMailboxRow.id}::uuid
+			`);
 		}
 		// ss2i (archive-apres-envoi) : un message du fil valide dans l'Inbox apres la photo de l'update des
 		// messages (READ COMMITTED : deux instructions, deux photos) resterait dans l'Inbox sans ligne de
@@ -630,34 +647,44 @@ export const moveMail = async (
 		// son dernier message y est aussi marque non lu (mail:set-flags), sinon la prochaine synchronisation
 		// des drapeaux le repasserait lu. Une mise en file en echec est journalisee : le fil est revenu.
 		// Fil coupe en deux (MOVE partiel, split) : relance restee fired, le job rejoue l'ecarterait (ligne
-		// Inbox) ; ses messages restes en Archive repartent dans un move sans followUp. Le non-lu n'est mis
-		// en file que si le dernier message est bien arrive.
+		// Inbox) ; ses messages restes en Archive repartent dans un move sans followUp, qui porte l'envoi de la
+		// relance (mention) et le message a marquer non lu : son mail:set-flags part apres son propre move.
 		const enqueue =
 			moveMailTestHooks.enqueue ??
 			(async (name: string, d: any, opts: any) => (await (await import("../get-redis")).getRedis()).smtpQueue.add(name, d, opts));
-		const finish: string[] = [];
+		const setUnread = (threadId: string, messageId: string) =>
+			enqueue(
+				"mail:set-flags",
+				{ threadId, mailboxId: destMailboxRow.id, op: "unread", messageIds: [messageId] },
+				{ attempts: 3, backoff: { type: "exponential", delay: 1500 }, removeOnComplete: true, removeOnFail: false },
+			);
+		const finish: Array<{ threadId: string; sentAt: string; messageId: string }> = [];
 		for (const [t] of ctx.followUps) {
 			const f = fired.get(t)!;
+			if (ctx.split.has(t)) {
+				finish.push({ threadId: t, sentAt: f.sentAt.toISOString(), messageId: f.messageId });
+				continue;
+			}
 			try {
-				if (ctx.split.has(t)) {
-					finish.push(t);
-					const [last] = await db.select({ mailboxId: messages.mailboxId }).from(messages).where(eq(messages.id, f.messageId));
-					if (last?.mailboxId !== destMailboxRow.id) continue;
-				}
-				await enqueue(
-					"mail:set-flags",
-					{ threadId: t, mailboxId: destMailboxRow.id, op: "unread", messageIds: [f.messageId] },
-					{ attempts: 3, backoff: { type: "exponential", delay: 1500 }, removeOnComplete: true, removeOnFail: false },
-				);
+				await setUnread(t, f.messageId);
 			} catch (err) {
 				console.error(`[mail:move] fil relance ${t} revenu dans ${destPath}, non-lu IMAP non mis en file`, err);
+			}
+		}
+		// Move de fin : les messages a marquer non lu qui sont arrives ; ceux restes dans la source repartiront au rejeu.
+		for (const e of finishEntries) {
+			try {
+				const [m] = await db.select({ mailboxId: messages.mailboxId }).from(messages).where(eq(messages.id, e.messageId));
+				if (m?.mailboxId === destMailboxRow.id) await setUnread(e.threadId, e.messageId);
+			} catch (err) {
+				console.error(`[mail:move] fil relance ${e.threadId} rapatrie dans ${destPath}, non-lu IMAP non mis en file`, err);
 			}
 		}
 		if (finish.length) {
 			try {
 				await enqueue(
 					"mail:move",
-					{ threadId: finish[0], threadIds: finish, mailboxId: fromMailboxId, op: "move", toMailboxId: destMailboxRow.id, moveImap: true },
+					{ threadId: finish[0].threadId, threadIds: finish.map((e) => e.threadId), mailboxId: fromMailboxId, op: "move", toMailboxId: destMailboxRow.id, moveImap: true, finish },
 					{ attempts: 8, backoff: { type: "exponential", delay: 5000 }, removeOnComplete: true, removeOnFail: { age: 604800 } },
 				);
 			} catch (err) {

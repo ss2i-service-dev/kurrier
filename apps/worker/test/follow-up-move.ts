@@ -546,6 +546,13 @@ async function main() {
 		assert(!errFinish, `move de fin : aucune exception (${errFinish})`);
 		const bx = await boxesOf(a.threadId);
 		assert(bx.length === 2 && bx.every((x) => x === g.inbox.id) && !(await rowOf(a.threadId, arch.id)) && (await rowOf(a.threadId, g.inbox.id))?.messageCount === 2, `fil entier en Inbox (${JSON.stringify(bx)})`);
+		const line = await rowOf(a.threadId, g.inbox.id);
+		assert(line?.noReplySince?.getTime() === SENT.getTime(), `move de fin : la mention reste sur la ligne Inbox (${line?.noReplySince})`);
+		const flags = calls.filter((c) => c.name === "mail:set-flags");
+		assert(
+			flags.length === 1 && flags[0].data.op === "unread" && flags[0].data.mailboxId === g.inbox.id && JSON.stringify(flags[0].data.messageIds) === JSON.stringify([a.sentId]),
+			`move de fin : mail:set-flags unread du dernier message, arrive dans l'Inbox (${JSON.stringify(flags.map((c) => c.data))})`,
+		);
 		moveMailTestHooks.enqueue = null;
 	}
 

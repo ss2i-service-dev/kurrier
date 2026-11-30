@@ -26,7 +26,7 @@ import {
 } from "@common";
 import { resolveUids, type UidRow } from "./imap-resolve-uids";
 import { dueExpiredThreads } from "../mail-expiry";
-import { answeredFollowUps, dueFollowUps, type DueFollowUp } from "../mail-follow-up";
+import { answeredFollowUps, dueFollowUps, rearmedThreads, type DueFollowUp } from "../mail-follow-up";
 import { closeFollowUpRows, closeFollowUps } from "../follow-up";
 
 type MoveJob = {
@@ -63,7 +63,7 @@ type MoveJob = {
 	// followUp, poste par moveMail) : par fil, la relance (fired) et son envoi (la mention est reposee sur la
 	// ligne Inbox apres le move, sauf reponse ou nouvel envoi depuis ; le trigger l'efface quand le fil grossit)
 	// et le message a marquer non lu sur le serveur (mail:set-flags apres le move).
-	finish?: Array<{ threadId: string; followUpId: string; sentAt: string; messageId: string }>;
+	finish?: Array<{ threadId: string; followUpId?: string; sentAt: string; messageId: string }>;
 };
 
 // Job du tick : l'echeance a change entre la verification du debut et la transaction. Tout job : un
@@ -147,6 +147,24 @@ export const moveMail = async (
 		const answered = new Set((await answeredFollowUps(db, { ids: due.map((f) => f.id) })).map((a) => a.id));
 		ids = [...new Set(due.filter((f) => !answered.has(f.id)).map((f) => f.threadId))];
 		if (!ids.length) return;
+	}
+
+	// ss2i (archive-apres-envoi) : move de fin d'un fil relance coupe en deux (job sans followUp portant
+	// `finish`). Entrees valides : fil du job et date lisible (sans followUpId, le fil revient et son non-lu
+	// est pose, seule la mention n'est pas reposee). Un fil dont une nouvelle relance pending est armee
+	// depuis l'envoi (renvoye puis re-archive) sort du move : cette relance est celle de l'utilisateur. Le move
+	// de fin ne clot jamais de relance (cf. la transaction).
+	const finishJob = !followUp && Array.isArray(data.finish) && data.finish.length > 0;
+	let finishEntries = !finishJob
+		? []
+		: data.finish!.filter((e) => ids.includes(e?.threadId) && !isNaN(new Date(e.sentAt).getTime()));
+	if (finishEntries.length) {
+		const rearmed = await rearmedThreads(db, finishEntries);
+		if (rearmed.size) {
+			ids = ids.filter((t) => !rearmed.has(t));
+			finishEntries = finishEntries.filter((e) => !rearmed.has(e.threadId));
+			if (!ids.length) return;
+		}
 	}
 
 	// Destination mailbox
@@ -345,12 +363,6 @@ export const moveMail = async (
 	let fired = new Map<string, { followUpId: string; messageId: string; sentAt: Date }>();
 	// ss2i (archive-apres-envoi) : fil -> relance close `moved` par ce job (move manuel depuis l'Archive).
 	let movedFollowUps = new Map<string, string>();
-	// Entrees du move de fin valides (fil du job, relance, date lisible) ; jamais pour un job marque followUp.
-	const finishEntries = followUp
-		? []
-		: (Array.isArray(data.finish) ? data.finish : []).filter(
-				(e) => ids.includes(e?.threadId) && typeof e.followUpId === "string" && !isNaN(new Date(e.sentAt).getTime()),
-			);
 	if (moveMailTestHooks.beforeTx) await moveMailTestHooks.beforeTx();
 	const expiryChanged = await db.transaction(async (tx) => {
 		fired = new Map();
@@ -365,6 +377,10 @@ export const moveMail = async (
 			due = await dueFollowUps(tx, { now, mailboxId: fromMailboxId, threadIds: ids, forUpdate: true });
 			const still = new Set(due.map((f) => f.threadId));
 			if (due.length !== ids.length || ids.some((t) => !still.has(t))) throw new ExpiryChanged();
+		} else if (finishJob) {
+			// Move de fin : une relance armee depuis le debut du job (fil renvoye puis re-archive) : tout est annule
+			// et le job recommence, son debut ecarte ce fil. Aucune relance close ici.
+			if ((await rearmedThreads(tx, finishEntries)).size) throw new ExpiryChanged();
 		} else if (!plan && srcMailbox.kind === "archive") {
 			// Relances closes par ce job memorisees : revertToSource les rouvre si le fil est remis dans l'Archive.
 			for (const c of await closeFollowUpRows(tx, { reason: "moved", identityId: srcMailbox.identityId, threadIds: ids })) movedFollowUps.set(c.threadId, c.id);
@@ -569,9 +585,10 @@ export const moveMail = async (
 		// trigger a efface la mention), elle la retrouve en dernier. Reponses relues ici, apres les lignes de
 		// fil, avec la lecture du retour (answeredFollowUps) : un tiers a repondu, ou un nouvel envoi (qui arme
 		// sa propre relance) est parti depuis l'envoi, la mention n'est pas reposee, comme au retour.
-		const answered = new Set((await answeredFollowUps(tx, { ids: finishEntries.map((e) => e.followUpId), state: "fired" })).map((a) => a.id));
-		for (const e of finishEntries) {
-			if (answered.has(e.followUpId)) continue;
+		const mentioned = finishEntries.filter((e) => typeof e.followUpId === "string");
+		const answered = new Set((await answeredFollowUps(tx, { ids: mentioned.map((e) => e.followUpId!), state: "fired" })).map((a) => a.id));
+		for (const e of mentioned) {
+			if (answered.has(e.followUpId!)) continue;
 			await tx.execute(sql`
 				update mailbox_threads set no_reply_since = ${e.sentAt}::timestamptz, updated_at = now()
 				where thread_id = ${e.threadId}::uuid and mailbox_id = ${destMailboxRow.id}::uuid

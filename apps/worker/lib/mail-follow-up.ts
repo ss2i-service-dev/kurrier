@@ -104,6 +104,21 @@ export async function answeredFollowUps(
 	return out;
 }
 
+// Fils de `entries` qui ont une relance pending armee apres leur `sentAt` (nouvel envoi, fil re-archive) :
+// le move de fin d'un fil relance coupe en deux (imap-move.ts) ne les touche plus, la nouvelle relance est
+// celle de l'utilisateur.
+export async function rearmedThreads(dbh: Dbh, entries: { threadId: string; sentAt: string }[]): Promise<Set<string>> {
+	if (!entries.length) return new Set();
+	const res = await dbh.execute(sql`
+		select distinct f.thread_id
+		from thread_followups f
+		join unnest(${`{${entries.map((e) => e.threadId).join(",")}}`}::uuid[], ${`{${entries.map((e) => new Date(e.sentAt).toISOString()).join(",")}}`}::timestamptz[]) as e(thread_id, sent_at)
+			on e.thread_id = f.thread_id
+		where f.state = 'pending' and f.sent_at > e.sent_at
+	`);
+	return new Set(rowsOf(res).map((r) => String(r.thread_id)));
+}
+
 // Fils par job : un dossier qui en a plus attend le tick suivant (15 min).
 const PER_MAILBOX = 50;
 

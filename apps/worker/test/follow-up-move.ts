@@ -599,6 +599,90 @@ async function main() {
 		moveMailTestHooks.enqueue = null;
 	}
 
+	console.log("# move de fin : jamais de cloture ; un fil rearme depuis l'envoi (nouvelle relance pending) reste en Archive");
+	{
+		const g = await createUserFixture("fu-move-split-rearmed");
+		const arch = await folderOf(g, "archive", "Archive");
+		await db.insert(mailboxSync).values({ identityId: g.identity.id, mailboxId: arch.id, uidValidity: BigInt(1), lastSeenUid: 10 });
+		const a = await armed(g, arch.id, PAST, { uids: [1, 2] });
+		const imap = new FakeImap({
+			Archive: { uidNext: 11, msgs: [[1, a.firstMid], [2, a.sentMid]] },
+			Inbox: { uidNext: 50, msgs: [] },
+		});
+		const on = new Map([[g.identity.id, imap as unknown as ImapFlow]]);
+		const calls: Array<{ name: string; data: any; opts: any }> = [];
+		moveMailTestHooks.enqueue = async (name: string, data: any, opts: any) => void calls.push({ name, data, opts });
+
+		imap.moveOnly = new Set([1]);
+		const err = await run(moveMail(job([a.threadId], arch.id, g.inbox.id, { moveImap: true }), on));
+		const finish = calls.filter((c) => c.name === "mail:move");
+		assert(!!err && finish.length === 1, `MOVE partiel : move de fin mis en file (${err}) (${JSON.stringify(calls.map((c) => c.name))})`);
+
+		// Nouvel envoi de moi, ranges dans l'Archive avec une nouvelle relance pending (fil re-archive).
+		const resent = await msgIn(g, arch.id, { from: g.email, seen: true, date: new Date(), thread: a.threadId, uid: 3 });
+		imap.folders.get("Archive")!.msgs.set(3, resent.mid);
+		const again = await armFollowUp(db, {
+			ownerId: g.user.id,
+			identityId: g.identity.id,
+			threadId: a.threadId,
+			sentMessageId: resent.mid,
+			sentAt: new Date(),
+			dueAt: FUTURE,
+			dueSource: "default",
+			reason: "reponse attendue",
+		});
+		assert(!!again && again !== a.id, "nouvelle relance posee apres la coupure");
+
+		imap.moveOnly = null;
+		const errFinish = await run(moveMail(finish[0].data, on));
+		assert(!errFinish, `move de fin : aucune exception (${errFinish})`);
+		const s = await fuOf(again!);
+		assert(s.state === "pending" && s.closed_reason === null && s.closed_at === null, `move de fin : la nouvelle relance n'est pas close (${JSON.stringify(s)})`);
+		const at = await db.select({ id: messages.id, mailboxId: messages.mailboxId }).from(messages).where(eq(messages.threadId, a.threadId));
+		assert(
+			at.find((m) => m.id === a.sentId)?.mailboxId === arch.id && at.find((m) => m.id === resent.id)?.mailboxId === arch.id,
+			`move de fin : le fil rearme reste en Archive (${JSON.stringify(at)})`,
+		);
+		assert(!calls.some((c) => c.name === "mail:set-flags"), "move de fin : rien de marque non lu pour le fil rearme");
+		moveMailTestHooks.enqueue = null;
+	}
+
+	console.log("# move de fin : entree sans followUpId, le fil est rapatrie et marque non lu, la mention n'est pas reposee");
+	{
+		const g = await createUserFixture("fu-move-split-nofuid");
+		const arch = await folderOf(g, "archive", "Archive");
+		await db.insert(mailboxSync).values({ identityId: g.identity.id, mailboxId: arch.id, uidValidity: BigInt(1), lastSeenUid: 10 });
+		const a = await armed(g, arch.id, PAST, { uids: [1, 2] });
+		const imap = new FakeImap({
+			Archive: { uidNext: 11, msgs: [[1, a.firstMid], [2, a.sentMid]] },
+			Inbox: { uidNext: 50, msgs: [] },
+		});
+		const on = new Map([[g.identity.id, imap as unknown as ImapFlow]]);
+		const calls: Array<{ name: string; data: any; opts: any }> = [];
+		moveMailTestHooks.enqueue = async (name: string, data: any, opts: any) => void calls.push({ name, data, opts });
+
+		imap.moveOnly = new Set([1]);
+		await run(moveMail(job([a.threadId], arch.id, g.inbox.id, { moveImap: true }), on));
+		const finish = calls.filter((c) => c.name === "mail:move");
+		assert(finish.length === 1, "MOVE partiel : move de fin mis en file");
+
+		imap.moveOnly = null;
+		const entry = { ...finish[0].data.finish[0] };
+		delete entry.followUpId;
+		const errFinish = await run(moveMail({ ...finish[0].data, finish: [entry] }, on));
+		assert(!errFinish, `move de fin sans followUpId : aucune exception (${errFinish})`);
+		const bx = await boxesOf(a.threadId);
+		assert(bx.length === 2 && bx.every((x) => x === g.inbox.id), `fil entier en Inbox (${JSON.stringify(bx)})`);
+		const line = await rowOf(a.threadId, g.inbox.id);
+		assert(line?.noReplySince === null, `sans followUpId : mention non reposee (${line?.noReplySince})`);
+		const flags = calls.filter((c) => c.name === "mail:set-flags");
+		assert(
+			flags.length === 1 && flags[0].data.op === "unread" && JSON.stringify(flags[0].data.messageIds) === JSON.stringify([a.sentId]),
+			`sans followUpId : mail:set-flags unread du dernier message (${JSON.stringify(flags.map((c) => c.data))})`,
+		);
+		moveMailTestHooks.enqueue = null;
+	}
+
 	console.log("# move manuel depuis l'Archive, MOVE IMAP refuse : relance close moved rouverte avec le fil remis en Archive");
 	{
 		const h = await createUserFixture("fu-move-manual");

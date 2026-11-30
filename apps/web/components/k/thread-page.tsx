@@ -18,6 +18,8 @@ import { getPublicEnv } from "@schema";
 import ThreadToolbar from "@/components/k/thread-toolbar";
 import KExpiryNotice from "@/components/k/expiry-notice";
 import KMovedNotice from "@/components/k/moved-notice";
+import KFollowUpNotice from "@/components/k/follow-up-notice";
+import { fetchThreadFollowUp } from "@/lib/actions/follow-up";
 import { fetchThreadPlacements } from "@/lib/actions/thread-placement";
 import { pickMovedPlacement } from "@/lib/thread-placement-pick";
 import KThreadClients from "@/components/k/thread-clients";
@@ -60,12 +62,14 @@ export default async function KThreadPage({
 	const here = moved?.mailboxId ?? activeMailbox.id;
 	const hereKind = moved?.kind ?? String(activeMailbox.kind);
 	const movedHref = moved?.slug ? `/w/${workspacePublicId}/dashboard/mail/${identityPublicId}/${moved.slug}/threads/${threadId}` : null;
-	const [{ byMessageId }, expiry] = await Promise.all([
+	const [{ byMessageId }, expiry, followUp] = await Promise.all([
 		fetchThreadMailSubscriptions({
 			ownerId: activeMailbox.ownerId,
 			messages: messages.map((m) => ({ id: m.id, headersJson: m.headersJson, from: m.from })),
 		}),
 		fetchThreadExpiry(threadId, here).catch(() => ({ expiresAt: null, starred: false })),
+		// ss2i : relance sans reponse du fil (encart « Relance le JJ/MM », « Pas de reponse depuis »).
+		fetchThreadFollowUp(threadId, activeMailbox.identityId),
 	]);
 
 	if (!messages.length) {
@@ -112,6 +116,7 @@ export default async function KThreadPage({
 				<div className="k-scroll min-h-0 flex-1 overflow-y-auto" data-k-thread-scroll>
 					<div className="w-full px-5 pb-10 pt-6 md:px-8">
 						{moved && <KMovedNotice name={moved.name ?? moved.slug ?? moved.kind} href={movedHref} className="mb-4" />}
+						<KFollowUpNotice pending={followUp.pending} noReplySince={followUp.noReplySince} className="mb-4" />
 						{expiry.expiresAt && <KExpiryNotice threadId={threadId} mailboxId={here} expiresAt={expiry.expiresAt} />}
 						<div className="mb-4">
 							{/* Objet, et a droite sur la meme ligne les societes rattachees au fil */}

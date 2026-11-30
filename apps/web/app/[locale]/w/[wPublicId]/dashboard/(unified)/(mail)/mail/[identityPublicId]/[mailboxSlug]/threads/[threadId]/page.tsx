@@ -9,6 +9,8 @@ import { Divider } from "@mantine/core";
 import {MessageEntity} from "@db";
 import KExpiryNotice from "@/components/k/expiry-notice";
 import KMovedNotice from "@/components/k/moved-notice";
+import KFollowUpNotice from "@/components/k/follow-up-notice";
+import { fetchThreadFollowUp } from "@/lib/actions/follow-up";
 import { fetchThreadPlacements } from "@/lib/actions/thread-placement";
 import { pickMovedPlacement } from "@/lib/thread-placement-pick";
 import ThreadClientsBar from "@/components/mailbox/default/thread-clients-bar";
@@ -53,6 +55,8 @@ async function ClassicPage({
 	const here = moved?.mailboxId ?? activeMailbox.id;
 	const movedHref = moved?.slug ? `/w/${workspacePublicId}/dashboard/mail/${identityPublicId}/${moved.slug}/threads/${threadId}` : null;
 	const expiry = await fetchThreadExpiry(threadId, here).catch(() => ({ expiresAt: null, starred: false }));
+	// ss2i : relance sans reponse du fil (encart « Relance le JJ/MM », « Pas de reponse depuis »).
+	const followUp = await fetchThreadFollowUp(threadId, activeMailbox.identityId);
 
 	// ss2i : ordre du fil au choix de l'utilisateur (thread-order.ts). Les
 	// messages arrivent du plus ancien au plus recent ; threadIndex garde
@@ -66,6 +70,7 @@ async function ClassicPage({
 	return (
 		<>
 			{moved && <KMovedNotice name={moved.name ?? moved.slug ?? moved.kind} href={movedHref} />}
+			<KFollowUpNotice pending={followUp.pending} noReplySince={followUp.noReplySince} />
 			{expiry.expiresAt && (
 				<KExpiryNotice threadId={threadId} mailboxId={here}expiresAt={expiry.expiresAt} className="mx-4 mt-3 lg:mx-7" />
 			)}

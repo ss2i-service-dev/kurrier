@@ -1,0 +1,100 @@
+// Bandeau de relance du fil ouvert (docs/plans/archive-apres-envoi.md, MT26) : la partie pure (jours proposes par
+// « Changer la date ») et la lecture des sources du composant et des trois pages qui le rendent. Aucune base,
+// aucun reseau. Depuis la racine :
+//   node_modules/.bin/tsx apps/web/test/follow-up-notice.ts
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { followUpPresets } from "../lib/follow-up-presets";
+
+let failed = 0;
+function test(name: string, fn: () => void) {
+	try {
+		fn();
+		console.log(`ok   ${name}`);
+	} catch (e) {
+		failed++;
+		console.error(`FAIL ${name}\n${(e as Error).stack}`);
+	}
+}
+
+const WEB = join(__dirname, "..");
+const src = (p: string) => readFileSync(join(WEB, p), "utf8");
+// Source sans commentaires : un commentaire qui cite un nom ne doit pas compter.
+const code = (p: string) => src(p).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+const days = (now: string) => followUpPresets(new Date(now)).map((p) => p.day);
+
+const PAGES = [
+	"components/k/thread-page.tsx",
+	"app/[locale]/w/[wPublicId]/dashboard/(unified)/(mail)/mail/[identityPublicId]/[mailboxSlug]/threads/[threadId]/page.tsx",
+	"app/[locale]/w/[wPublicId]/dashboard/(unified)/(mail)/mail/[identityPublicId]/[mailboxSlug]/@thread/(.)threads/[threadId]/page.tsx",
+];
+
+test("presets : lundi -> demain mardi, trois jours ouvres jeudi, une semaine lundi suivant", () => {
+	assert.deepEqual(days("2026-11-30T08:00:00Z"), ["2026-12-01", "2026-12-03", "2026-12-07"]);
+});
+
+test("presets : vendredi -> lundi, mercredi, vendredi suivant", () => {
+	assert.deepEqual(days("2026-12-04T10:00:00Z"), ["2026-12-07", "2026-12-09", "2026-12-11"]);
+});
+
+test("presets : samedi -> la semaine retombe un samedi, ramenee au lundi", () => {
+	assert.deepEqual(days("2026-12-05T10:00:00Z"), ["2026-12-07", "2026-12-09", "2026-12-14"]);
+});
+
+test("presets : le jour est celui de Paris (lundi 23:30 UTC = mardi a Paris)", () => {
+	assert.deepEqual(days("2026-11-30T23:30:00Z"), ["2026-12-02", "2026-12-04", "2026-12-08"]);
+});
+
+test("presets : libelles francais et anglais de la consigne", () => {
+	const p = followUpPresets(new Date("2026-11-30T08:00:00Z"));
+	assert.deepEqual(
+		p.map((x) => x.fr),
+		["Demain matin", "Dans 3 jours ouvrés", "Dans une semaine"],
+	);
+	assert.deepEqual(
+		p.map((x) => x.en),
+		["Tomorrow morning", "In 3 working days", "In a week"],
+	);
+});
+
+test("composant : libelles, actions, rafraichissement, etat visible, jamais AM/PM", () => {
+	const s = code("components/k/follow-up-notice.tsx");
+	for (const t of [
+		"Relance le",
+		"à 07:00 si personne ne répond.",
+		"Changer la date",
+		"Annuler la relance",
+		"Relance déplacée au",
+		"Relance annulée.",
+		"Pas de réponse depuis le",
+		"Attendu : ",
+	])
+		assert.ok(s.includes(t), t);
+	for (const t of ["Follow-up on", "Change the date", "Cancel the follow-up", "Follow-up cancelled.", "No reply since", "Expected: "])
+		assert.ok(s.includes(t), t);
+	assert.ok(s.includes("rescheduleFollowUp"));
+	assert.ok(s.includes("cancelFollowUp"));
+	assert.ok(s.includes("router.refresh()"));
+	assert.ok(s.includes('type="date"'));
+	assert.ok(s.includes("followUpPresets("));
+	assert.match(s, /try \{[\s\S]*catch[\s\S]*finally \{/);
+	assert.ok(s.includes("toast.error"));
+	assert.ok(s.includes("<Loader"));
+	assert.ok(!/\b[AP]M\b/.test(s.replace(/"[^"]*"/g, "")), "jamais d'heure AM/PM");
+});
+
+test("les trois pages lisent la relance et rendent le bandeau", () => {
+	for (const p of PAGES) {
+		const s = code(p);
+		assert.match(s, /fetchThreadFollowUp\(threadId, activeMailbox\.identityId\)/, p);
+		assert.match(s, /<KFollowUpNotice[\s\S]*?\/>/, p);
+		assert.ok(s.indexOf("<KFollowUpNotice") > s.indexOf("<KMovedNotice"), `${p} : sous KMovedNotice`);
+	}
+});
+
+if (failed) {
+	console.error(`${failed} test(s) en echec`);
+	process.exit(1);
+}
+console.log("tout passe");

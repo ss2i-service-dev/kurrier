@@ -110,8 +110,8 @@ const MONTHS: Record<string, number> = {
 const WD = Object.keys(WEEKDAYS).join("|");
 const MO = Object.keys(MONTHS).join("|");
 const PREP = String.raw`(?:d'ici|avant|pour|jusqu'(?:a|au)|au plus tard|by|before|until|till|no later than|for|due)`;
-// Marqueurs d'echeance stricts (date numerique) : sans « pour » ni « for », simples prepositions.
-const DEADLINE_FR = String.raw`(?:d'ici|avant|jusqu'(?:a|au)|au plus tard)`;
+// Marqueurs d'echeance stricts (date numerique) : « pour (le) » en est un en francais, « for » n'en est pas un en anglais.
+const DEADLINE_FR = String.raw`(?:d'ici|avant|pour|jusqu'(?:a|au)|au plus tard)`;
 const DEADLINE_EN = String.raw`(?:by|before|until|till|no later than|due)`;
 const ART =String.raw`(?:\s+(?:le|ce|next|this|the|on))?`;
 const DAY_MS = 24 * 60 * 60 * 1000;

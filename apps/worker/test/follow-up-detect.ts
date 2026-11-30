@@ -76,9 +76,10 @@ const POSITIFS: Row[] = [
 	["Please confirm by 25/12.", true, "2026-12-25"],
 	["Please confirm by 12/25.", true, "2026-12-25"],
 	["Merci de me confirmer d'ici le 03/12.", true, "2026-12-03"],
-	// Une simple preposition n'est pas un marqueur d'echeance
+	// « for » anglais n'est pas un marqueur d'echeance ; « pour le » francais en est un
 	["Could you send the file for the 12/04?", true, null],
-	["Merci de me confirmer pour le 12/12.", true, null],
+	["Merci de me confirmer pour le 12/12.", true, "2026-12-12"],
+	["Il me le faut pour le 03/12, peux-tu confirmer ?", true, "2026-12-03"],
 	// Deux echeances : la plus proche
 	["Merci de me confirmer avant le 20 décembre, idéalement d'ici mardi.", true, "2026-12-01"],
 ];

@@ -556,9 +556,9 @@ async function main() {
 		moveMailTestHooks.enqueue = null;
 	}
 
-	console.log("# MOVE IMAP partiel puis reponse d'un tiers avant le move de fin : mention non reposee, non-lu inchange");
-	{
-		const g = await createUserFixture("fu-move-split-reply");
+	console.log("# MOVE IMAP partiel puis reponse d'un tiers ou nouvel envoi avant le move de fin : mention non reposee, non-lu inchange");
+	for (const kind of ["replied", "resent"] as const) {
+		const g = await createUserFixture(`fu-move-split-${kind}`);
 		const arch = await folderOf(g, "archive", "Archive");
 		await db.insert(mailboxSync).values({ identityId: g.identity.id, mailboxId: arch.id, uidValidity: BigInt(1), lastSeenUid: 10 });
 		const a = await armed(g, arch.id, PAST, { uids: [1, 2] });
@@ -575,20 +575,26 @@ async function main() {
 		const finish = calls.filter((c) => c.name === "mail:move");
 		assert(!!err && finish.length === 1, `MOVE partiel : move de fin mis en file (${err}) (${JSON.stringify(calls.map((c) => c.name))})`);
 
-		const placed = await ingestReply(g, { from: `Client <${CLIENT}>`, to: g.email, parent: a.sentMid, seen: false });
-		assert(placed?.threadId === a.threadId, "reponse d'un tiers rangee dans le fil coupe");
+		if (kind === "replied") {
+			const placed = await ingestReply(g, { from: `Client <${CLIENT}>`, to: g.email, parent: a.sentMid, seen: false });
+			assert(placed?.threadId === a.threadId, "reponse d'un tiers rangee dans le fil coupe");
+		} else {
+			// Nouvel envoi de moi dans le fil, sa copie rangee dans l'Inbox (copie a moi-meme) : la ligne grossit.
+			await msgIn(g, g.inbox.id, { from: g.email, seen: true, date: new Date(), thread: a.threadId });
+		}
+		assert((await rowOf(a.threadId, g.inbox.id))?.noReplySince === null, `${kind} : la ligne Inbox a grossi, le trigger a efface la mention`);
 		imap.moveOnly = null;
 		const errFinish = await run(moveMail(finish[0].data, on));
 		assert(!errFinish, `move de fin : aucune exception (${errFinish})`);
 		const line = await rowOf(a.threadId, g.inbox.id);
 		assert(
 			line?.messageCount === 3 && !(await rowOf(a.threadId, arch.id)) && line.noReplySince === null,
-			`move de fin apres une reponse : fil entier en Inbox, mention non reposee (${line?.messageCount}, ${line?.noReplySince})`,
+			`move de fin apres ${kind} : fil entier en Inbox, mention non reposee (${line?.messageCount}, ${line?.noReplySince})`,
 		);
 		const flags = calls.filter((c) => c.name === "mail:set-flags");
 		assert(
 			flags.length === 1 && flags[0].data.op === "unread" && JSON.stringify(flags[0].data.messageIds) === JSON.stringify([a.sentId]),
-			`move de fin apres une reponse : mail:set-flags unread inchange (${JSON.stringify(flags.map((c) => c.data))})`,
+			`move de fin apres ${kind} : mail:set-flags unread inchange (${JSON.stringify(flags.map((c) => c.data))})`,
 		);
 		moveMailTestHooks.enqueue = null;
 	}

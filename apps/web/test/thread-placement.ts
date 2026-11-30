@@ -56,16 +56,21 @@ test("ordre archive, custom, inbox, spam, trash", () => {
 	assert.equal(pickMovedPlacement("autre", all.filter((r) => ["spam", "trash"].includes(r.kind)))?.kind, "spam");
 });
 
-test("page classique : `here` passe a fetchThreadExpiry, KExpiryNotice et ThreadItem, KMovedNotice en tete", () => {
-	const s = code("app/[locale]/w/[wPublicId]/dashboard/(unified)/(mail)/mail/[identityPublicId]/[mailboxSlug]/threads/[threadId]/page.tsx");
-	assert.match(s, /pickMovedPlacement\(\s*activeMailbox\.id,\s*await fetchThreadPlacements\(\s*threadId,\s*activeMailbox\.identityId\s*\)\s*\)/);
-	assert.match(s, /const here = moved\?\.mailboxId \?\? activeMailbox\.id/);
-	assert.match(s, /fetchThreadExpiry\(threadId, here\)/);
-	assert.match(s, /<KExpiryNotice[^>]*mailboxId=\{here\}/);
-	assert.match(s, /activeMailboxId=\{here\}/);
-	assert.doesNotMatch(s, /activeMailboxId=\{activeMailbox\.id\}/);
-	assert.match(s, /moved && <KMovedNotice/);
-});
+// La page classique existe deux fois : la route pleine page et la route interceptee (.)threads
+// que la liste ouvre en volet. Meme ClassicPage, meme garde.
+const CLASSIC_PAGES = "app/[locale]/w/[wPublicId]/dashboard/(unified)/(mail)/mail/[identityPublicId]/[mailboxSlug]";
+for (const route of ["threads/[threadId]/page.tsx", "@thread/(.)threads/[threadId]/page.tsx"]) {
+	test(`page classique ${route} : \`here\` passe a fetchThreadExpiry, KExpiryNotice et ThreadItem, KMovedNotice en tete`, () => {
+		const s = code(`${CLASSIC_PAGES}/${route}`);
+		assert.match(s, /pickMovedPlacement\(\s*activeMailbox\.id,\s*await fetchThreadPlacements\(\s*threadId,\s*activeMailbox\.identityId\s*\)\s*\)/);
+		assert.match(s, /const here = moved\?\.mailboxId \?\? activeMailbox\.id/);
+		assert.match(s, /fetchThreadExpiry\(threadId, here\)/);
+		assert.match(s, /<KExpiryNotice[^>]*mailboxId=\{here\}/);
+		assert.match(s, /activeMailboxId=\{here\}/);
+		assert.doesNotMatch(s, /activeMailboxId=\{activeMailbox\.id\}/);
+		assert.match(s, /moved && <KMovedNotice/);
+	});
+}
 
 test("nouvelle interface (components/k/thread-page.tsx, rendu par les deux routes @thread) : `here` partout, KMovedNotice en tete", () => {
 	const s = code("components/k/thread-page.tsx");

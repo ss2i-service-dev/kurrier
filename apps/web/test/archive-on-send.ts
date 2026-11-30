@@ -87,7 +87,7 @@ test("reglages : le composant importe setArchiveOnSendEnabled, porte le libelle 
 	assert.ok(s.includes("Archive the conversation after sending a reply"), "libelle anglais");
 	assert.ok(s.includes("Archivage après envoi activé."), "toast active");
 	assert.ok(s.includes("Archivage après envoi désactivé."), "toast desactive");
-	assert.equal((s.match(/<Switch\b/g) ?? []).length, 2, "deux Switch");
+	assert.equal((s.match(/<Switch\b/g) ?? []).length, 3, "trois Switch (MT24 ajoute celui de la relance)");
 	assert.match(s, /className="mt-5"[\s\S]{0,40}label=\{k\(\s*"Archive the conversation/, "second Switch en mt-5");
 	assert.match(s, /identityId: string/, "prop identityId");
 	assert.match(s, /await setArchiveOnSendEnabled\(identityId, next\)/);

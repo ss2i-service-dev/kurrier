@@ -10,6 +10,7 @@ import { listUnderThread } from "@/lib/actions/list-under-thread";
 import { rfcStyleEnabled } from "@/lib/actions/rfc-style";
 import { undoSendSeconds } from "@/lib/actions/undo-send";
 import { archiveOnSendEnabled } from "@/lib/actions/archive-on-send";
+import { followUpOnSendEnabled } from "@/lib/actions/follow-up";
 import SettingsInterface from "@/components/mailbox/settings/settings-interface";
 import { interfaceMode, isNouvelleInterface } from "@/lib/actions/interface-pref";
 import { FormState, handleAction } from "@schema";
@@ -45,6 +46,8 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
     );
     // ss2i : archivage du fil apres l'envoi d'une reponse (par utilisateur et par identite, cote serveur).
     const archiveOnSend = await archiveOnSendEnabled(identity.id);
+    // ss2i : relance sans reponse des fils archives apres envoi (par utilisateur, cote serveur).
+    const followUpOnSend = await followUpOnSendEnabled();
 
     const updateName = async (_prev: FormState, formData: FormData): Promise<FormState> => {
         "use server";
@@ -92,7 +95,7 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
         <SettingsGeneral updateName={updateName} identity={identity} />
         <SettingsSignature updateSignature={updateSignature} identity={identity} />
         <SettingsUnreadPanel enabled={unreadPanelOn} listPreview={listPreview} threadOrder={conversationOrder} listUnderThread={listUnder} />
-        <SettingsComposeStyle enabled={rfcStyle} undoSeconds={undoSeconds} archiveOnSend={archiveOnSend} identityId={identity.id} />
+        <SettingsComposeStyle enabled={rfcStyle} undoSeconds={undoSeconds} archiveOnSend={archiveOnSend} followUpOnSend={followUpOnSend} identityId={identity.id} />
         <SettingsInterface mode={uiMode} />
     </>
 }

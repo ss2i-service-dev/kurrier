@@ -145,6 +145,42 @@ test("tout passe par rlsClient(), aucun insert ni delete sur thread_followups", 
 	assert.ok(!/delete\s+from\s+thread_followups|\.delete\(threadFollowups\)/i.test(s), "aucun delete");
 });
 
+// MT24 : interrupteur de la page reglages de l'identite (lecture du source).
+const COMPONENT = "components/mailbox/settings/settings-compose-style.tsx";
+const PAGE = "app/[locale]/w/[wPublicId]/dashboard/(unified)/(mail)/mail/[identityPublicId]/settings/page.tsx";
+
+test("reglages : le composant porte le Switch de relance, ses libelles et ses toasts", () => {
+	const s = src(COMPONENT);
+	assert.match(s, /import \{ setFollowUpOnSendEnabled \} from "@\/lib\/actions\/follow-up";/);
+	assert.match(s, /followUpOnSend\??: boolean/, "prop followUpOnSend");
+	assert.equal((s.match(/<Switch\b/g) ?? []).length, 3, "trois Switch");
+	assert.ok(s.includes("Relancer si pas de réponse"), "libelle francais");
+	assert.ok(s.includes("Bring the conversation back if nobody replies"), "libelle anglais");
+	assert.ok(s.includes("Relance activée."), "toast active");
+	assert.ok(s.includes("Relance désactivée, relances en attente annulées."), "toast desactive");
+	assert.ok(s.includes("Follow-up enabled."));
+	assert.ok(s.includes("Follow-up disabled, pending follow-ups cancelled."));
+	assert.match(s, /await setFollowUpOnSendEnabled\(next\)/);
+});
+
+test("reglages : relance grisee quand l'archivage est coupe, avec une ligne qui le dit, aucune mention d'IA", () => {
+	const s = src(COMPONENT);
+	assert.match(s, /disabled=\{followUpPending \|\| !archiveOnSend\}/, "grise sans archivage");
+	assert.ok(s.includes("Activez d'abord l'archivage après l'envoi"), "ligne francaise");
+	assert.ok(s.includes("Turn on archiving after sending first"), "ligne anglaise");
+	assert.ok(s.includes("le matin du troisième jour ouvré"), "texte d'usage francais");
+	assert.ok(s.includes("archivés après un envoi"), "perimetre francais");
+	assert.ok(!/\bIA\b|\bAI\b|ANTHROPIC/.test(s), "detection par regles : aucun service externe annonce");
+});
+
+test("reglages : la page lit followUpOnSendEnabled() et le passe au composant", () => {
+	const s = src(PAGE);
+	assert.match(s, /import \{ followUpOnSendEnabled \} from "@\/lib\/actions\/follow-up";/);
+	assert.match(s, /await followUpOnSendEnabled\(\)/);
+	assert.match(s, /followUpOnSend=\{followUpOnSend\}/);
+	assert.ok(!/followUpAvailable|ANTHROPIC_API_KEY/.test(s), "pas de service externe a configurer");
+});
+
 if (failed) {
 	console.error(`${failed} echec(s)`);
 	process.exit(1);

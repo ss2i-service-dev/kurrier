@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import SectionCard from "@/components/mailbox/settings/settings-section-card";
 import { setRfcStyleEnabled } from "@/lib/actions/rfc-style";
 import { setArchiveOnSendEnabled } from "@/lib/actions/archive-on-send";
+import { setFollowUpOnSendEnabled } from "@/lib/actions/follow-up";
 import { setUndoSendSeconds } from "@/lib/actions/undo-send";
 import { useK } from "@/components/k/ui-context";
 
@@ -15,17 +16,21 @@ function SettingsComposeStyle({
 	enabled: initial,
 	undoSeconds: initialUndo = 30,
 	archiveOnSend: initialArchive = false,
+	followUpOnSend: initialFollowUp = true,
 	identityId,
 }: {
 	enabled: boolean;
 	undoSeconds?: number;
 	archiveOnSend?: boolean;
+	followUpOnSend?: boolean;
 	identityId: string;
 }) {
 	const [undoSeconds, setUndo] = useState(initialUndo);
 	const [enabled, setEnabled] = useState(initial);
 	const [archiveOnSend, setArchiveOnSend] = useState(initialArchive);
 	const [archivePending, startArchiveTransition] = useTransition();
+	const [followUpOnSend, setFollowUpOnSend] = useState(initialFollowUp);
+	const [followUpPending, startFollowUpTransition] = useTransition();
 	const [pending, startTransition] = useTransition();
 	const router = useRouter();
 	const k = useK();
@@ -63,6 +68,26 @@ function SettingsComposeStyle({
 				next
 					? k("Archiving after sending enabled.", "Archivage après envoi activé.")
 					: k("Archiving after sending disabled.", "Archivage après envoi désactivé."),
+			);
+			router.refresh();
+		});
+	};
+
+	// ss2i : relance sans reponse (option par utilisateur ; couper annule les relances en attente). Elle ne
+	// s'applique qu'aux fils archives apres envoi : grisee quand l'archivage est coupe pour cette identite.
+	const onFollowUpChange = (next: boolean) => {
+		setFollowUpOnSend(next);
+		startFollowUpTransition(async () => {
+			const r = await setFollowUpOnSendEnabled(next);
+			if (r?.success === false) {
+				setFollowUpOnSend(!next);
+				toast.error(r.error ?? k("Could not save the preference", "Impossible d'enregistrer la préférence"));
+				return;
+			}
+			toast.success(
+				next
+					? k("Follow-up enabled.", "Relance activée.")
+					: k("Follow-up disabled, pending follow-ups cancelled.", "Relance désactivée, relances en attente annulées."),
 			);
 			router.refresh();
 		});
@@ -117,6 +142,25 @@ function SettingsComposeStyle({
 				disabled={archivePending}
 				onChange={(e) => onArchiveChange(e.currentTarget.checked)}
 			/>
+			<Switch
+				className="mt-5"
+				label={k("Bring the conversation back if nobody replies", "Relancer si pas de réponse")}
+				description={k(
+					"When a message you send expects an answer, the archived conversation returns to the inbox, unread, on the morning of the third working day (or the day after the deadline you wrote) if nobody has replied. Only conversations archived after a send are concerned.",
+					"Quand un message que vous envoyez attend une réponse, le fil archivé revient dans la boîte de réception, non lu, le matin du troisième jour ouvré (ou le lendemain de l'échéance que vous avez écrite) si personne n'a répondu. Seuls les fils archivés après un envoi sont concernés.",
+				)}
+				checked={followUpOnSend}
+				disabled={followUpPending || !archiveOnSend}
+				onChange={(e) => onFollowUpChange(e.currentTarget.checked)}
+			/>
+			{!archiveOnSend && (
+				<p className="mt-1 text-xs text-gray-500">
+					{k(
+						"Turn on archiving after sending first: the follow-up only applies to conversations archived that way.",
+						"Activez d'abord l'archivage après l'envoi : la relance ne s'applique qu'aux fils archivés ainsi.",
+					)}
+				</p>
+			)}
 			<Select
 				className="mt-5"
 				classNames={{ wrapper: "max-w-xs" }}

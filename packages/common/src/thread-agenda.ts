@@ -9,8 +9,8 @@ import { stripQuotedText } from "./compose";
 
 export const AGENDA_TIMEZONE = "Europe/Paris";
 export const AGENDA_MODEL = "claude-haiku-5-5";
-const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_VERSION = "2026-10-21";
+export const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
+export const ANTHROPIC_VERSION = "2026-10-21";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const MAX_CHARS_PER_MESSAGE = 20_000;
 

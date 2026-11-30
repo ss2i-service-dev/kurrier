@@ -58,7 +58,13 @@ function SettingsComposeStyle({
 	const onArchiveChange = (next: boolean) => {
 		setArchiveOnSend(next);
 		startArchiveTransition(async () => {
-			const r = await setArchiveOnSendEnabled(identityId, next);
+			let r: Awaited<ReturnType<typeof setArchiveOnSendEnabled>> | undefined;
+			try {
+				r = await setArchiveOnSendEnabled(identityId, next);
+			} catch {
+				// Exception reseau ou masquee par Next : meme issue qu'un echec rendu par l'action.
+				r = { success: false, error: "Failed" };
+			}
 			if (r?.success === false) {
 				setArchiveOnSend(!next);
 				toast.error(k("Could not save the preference", "Impossible d'enregistrer la préférence"));
@@ -78,7 +84,13 @@ function SettingsComposeStyle({
 	const onFollowUpChange = (next: boolean) => {
 		setFollowUpOnSend(next);
 		startFollowUpTransition(async () => {
-			const r = await setFollowUpOnSendEnabled(next);
+			let r: Awaited<ReturnType<typeof setFollowUpOnSendEnabled>> | undefined;
+			try {
+				r = await setFollowUpOnSendEnabled(next);
+			} catch {
+				// Exception reseau ou masquee par Next : meme issue qu'un echec rendu par l'action.
+				r = { success: false, error: "Failed" };
+			}
 			if (r?.success === false) {
 				setFollowUpOnSend(!next);
 				toast.error(k("Could not save the preference", "Impossible d'enregistrer la préférence"));

@@ -80,12 +80,32 @@ test("ecriture du reglage : (enabled: boolean), jsonb_build_object, aucun revali
 test("ecriture du reglage : une erreur base rend { success: false, error }, jamais d'exception", () => {
 	const b = body(code(FILE), "setFollowUpOnSendEnabled");
 	assert.match(b, /try \{[\s\S]*catch[\s\S]*success: false, error/);
+	assert.ok(b.indexOf("try {") < b.indexOf("await context()"), "context() dans le try");
 	const s = src("components/mailbox/settings/settings-compose-style.tsx");
 	const at = s.indexOf("const onFollowUpChange");
 	const c = s.slice(at, s.indexOf("const onUndoChange", at));
 	assert.match(c, /r\?\.success === false/);
 	assert.match(c, /setFollowUpOnSend\(!next\)/, "interrupteur remis");
 	assert.match(c, /toast\.error\(k\(/, "toast d'echec traduit, sans code brut");
+	// Exception reseau ou masquee par Next : l'await de l'action est lui aussi sous try/catch.
+	assert.match(c, /try \{\s*r = await setFollowUpOnSendEnabled\(next\);[\s\S]*catch[\s\S]*setFollowUpOnSend\(!next\)[\s\S]*toast\.error\(k\(/);
+});
+
+test("note de version : le reglage est grise tant que l'archivage apres l'envoi est coupe", () => {
+	const s = src("changelogs/2026-11-30-3.md");
+	assert.ok(s.includes("son réglage est grisé tant que l'archivage après l'envoi est coupé pour ce compte"));
+	assert.ok(!s.includes("actif par défaut."), "plus de « actif par defaut » seul");
+});
+
+test("rescheduleFollowUp et cancelFollowUp : une erreur base ou un non connecte ne sont jamais « gone »", () => {
+	const s = code(FILE);
+	const r = body(s, "rescheduleFollowUp");
+	assert.match(r, /catch \{\s*return \{ ok: false, error: "failed" \};/, "erreur base : failed");
+	const c = body(s, "cancelFollowUp");
+	for (const e of ["auth", "gone", "failed"]) assert.ok(c.includes(`error: "${e}"`), `cancelFollowUp : ${e}`);
+	assert.match(c, /catch \{\s*return \{ ok: false, error: "failed" \};/);
+	const n = code("components/k/follow-up-notice.tsx");
+	assert.ok(n.includes('"gone"') && n.includes('"auth"'), "bandeau : gone et auth traduits, le reste en « mise a jour echouee »");
 });
 
 test("couper le reglage annule les relances en attente de l'utilisateur (disabled)", () => {

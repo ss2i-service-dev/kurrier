@@ -98,6 +98,12 @@ test("composant : les erreurs du serveur sont des codes traduits par k(), jamais
 		assert.ok(s.includes(t), t);
 });
 
+test("composant : un echec d'action est toujours le message traduit, jamais e.message", () => {
+	const s = code("components/k/follow-up-notice.tsx");
+	assert.ok(!/e\?\.message/.test(s), "pas de message d'exception affiche");
+	assert.equal((s.match(/fail\(k\("The update failed", "La mise à jour a échoué"\)\)/g) ?? []).length, 2, "reschedule et cancel");
+});
+
 test("pages : aucune propriete JSX collee a la precedente", () => {
 	for (const p of PAGES) assert.ok(!/=\{[^}\n]*\}[A-Za-z]+=/.test(code(p)), p);
 });

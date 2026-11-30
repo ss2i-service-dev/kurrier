@@ -52,9 +52,9 @@ export async function followUpOnSendEnabled() {
 // Couper le reglage clot les relances en attente de l'utilisateur : rien ne doit revenir apres le choix. Une
 // erreur base rend { success: false, error } : l'interrupteur des reglages se remet et un toast le dit.
 export async function setFollowUpOnSendEnabled(enabled: boolean) {
-	const ctx = await context();
-	if (!ctx) return { success: false, error: "Not authenticated" };
 	try {
+		const ctx = await context();
+		if (!ctx) return { success: false, error: "Not authenticated" };
 		await db.execute(sql`
 			update workspaces
 			set meta = (case when jsonb_typeof(meta) = 'object' then meta else '{}'::jsonb end) || jsonb_build_object(
@@ -143,7 +143,7 @@ export async function fetchThreadFollowUp(
 }
 
 // Nouvelle date de retour (07:00 Paris du jour choisi, lundi a vendredi, a venir, un an au plus). Les erreurs
-// sont des codes (weekday, range, auth, gone) que le bandeau traduit par k(en, fr).
+// sont des codes (weekday, range, auth, gone, failed) que le bandeau traduit par k(en, fr).
 export async function rescheduleFollowUp(
 	id: string,
 	day: string,
@@ -169,14 +169,15 @@ export async function rescheduleFollowUp(
 		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "gone" };
 		return { ok: true, dueAt: slot.toISOString() };
 	} catch {
-		return { ok: false, error: "gone" };
+		return { ok: false, error: "failed" };
 	}
 }
 
-export async function cancelFollowUp(id: string): Promise<{ ok: boolean }> {
+// Meme codes que rescheduleFollowUp : auth, gone (plus en attente), failed (erreur base).
+export async function cancelFollowUp(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
 	try {
 		const ctx = await context();
-		if (!ctx) return { ok: false };
+		if (!ctx) return { ok: false, error: "auth" };
 		const rls = await rlsClient();
 		const res: any = await rls((tx) =>
 			tx.execute(sql`
@@ -186,8 +187,9 @@ export async function cancelFollowUp(id: string): Promise<{ ok: boolean }> {
 				returning id
 			`),
 		);
-		return { ok: (res?.rows ?? res ?? []).length > 0 };
+		if (!(res?.rows ?? res ?? []).length) return { ok: false, error: "gone" };
+		return { ok: true };
 	} catch {
-		return { ok: false };
+		return { ok: false, error: "failed" };
 	}
 }

@@ -68,8 +68,8 @@ export default function KFollowUpNotice({
 				position: "bottom-center",
 			});
 			router.refresh();
-		} catch (e: any) {
-			fail(e?.message ?? k("The update failed", "La mise à jour a échoué"));
+		} catch {
+			fail(k("The update failed", "La mise à jour a échoué"));
 		} finally {
 			setBusy(null);
 		}
@@ -81,14 +81,20 @@ export default function KFollowUpNotice({
 		try {
 			const res = await cancelFollowUp(id);
 			if (!res.ok) {
-				fail(k("This follow-up is no longer pending.", "Cette relance n'est plus en attente."));
+				fail(
+					res.error === "gone"
+						? k("This follow-up is no longer pending.", "Cette relance n'est plus en attente.")
+						: res.error === "auth"
+							? k("You are not signed in.", "Vous n'êtes pas connecté.")
+							: k("The update failed", "La mise à jour a échoué"),
+				);
 				return;
 			}
 			setGone(true);
 			toast.success(k("Follow-up cancelled.", "Relance annulée."), { position: "bottom-center" });
 			router.refresh();
-		} catch (e: any) {
-			fail(e?.message ?? k("The update failed", "La mise à jour a échoué"));
+		} catch {
+			fail(k("The update failed", "La mise à jour a échoué"));
 		} finally {
 			setBusy(null);
 		}

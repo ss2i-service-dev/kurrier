@@ -54,10 +54,10 @@ export async function archiveOnSendEnabled(identityId: string) {
 }
 
 export async function setArchiveOnSendEnabled(identityId: string, enabled: boolean) {
-	const ctx = await context();
-	if (!ctx) return { success: false, error: "Not authenticated" };
 	// Une erreur base rend { success: false, error } : l'interrupteur des reglages se remet et un toast le dit.
 	try {
+		const ctx = await context();
+		if (!ctx) return { success: false, error: "Not authenticated" };
 		// L'identite doit appartenir au workspace de l'utilisateur : on n'ecrit jamais une cle libre.
 		const [identity] = await db
 			.select({ id: identities.id })

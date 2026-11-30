@@ -72,12 +72,15 @@ test("ecriture : une erreur base rend { success: false, error }, interrupteur re
 	const s = code(FILE);
 	const body = s.slice(s.indexOf("export async function setArchiveOnSendEnabled"));
 	assert.match(body, /try \{[\s\S]*catch[\s\S]*success: false, error/);
+	assert.ok(body.indexOf("try {") < body.indexOf("await context()"), "context() dans le try");
 	const c = src("components/mailbox/settings/settings-compose-style.tsx");
 	const at = c.indexOf("const onArchiveChange");
 	const b = c.slice(at, c.indexOf("const onFollowUpChange", at));
 	assert.match(b, /r\?\.success === false/);
 	assert.match(b, /setArchiveOnSend\(!next\)/, "interrupteur remis");
 	assert.match(b, /toast\.error\(k\(/, "toast d'echec traduit, sans code brut");
+	// Exception reseau ou masquee par Next : l'await de l'action est lui aussi sous try/catch.
+	assert.match(b, /try \{\s*r = await setArchiveOnSendEnabled\(identityId, next\);[\s\S]*catch[\s\S]*setArchiveOnSend\(!next\)[\s\S]*toast\.error\(k\(/);
 });
 
 test("controle d'appartenance : workspaceMembers, utilisateur connecte", () => {

@@ -1,7 +1,7 @@
 // Archivage apres envoi (docs/plans/archive-apres-envoi.md, MT5) : garde B, rearchiveOwnCopy
 // (lib/sent-archive.ts, appelee par parseAndStoreEmail). La copie d'un envoi courrier qui revient en
 // Inbox par une liste ou un alias est rangee par un job mail:move op archive marque sentArchive
-// (delay 3000, jobId de cause « copy »), puis refresh-thread. File factice ; lignes du ledger
+// (delay 3000, jobId de cause « copy »). File factice ; lignes du ledger
 // draft_messages inserees par le test.
 // Base de test : voir mcp-test-env.ts, ou dans le service node de compose.tools.yml :
 //   scripts/test.sh worker apps/worker/test/sent-archive-copy.ts
@@ -131,7 +131,7 @@ async function main() {
 	const run = (m: any, q: ReturnType<typeof fakeQueues>, extra: { enabled?: any; ownAddresses?: string[] } = {}) =>
 		rearchiveOwnCopy(m, { queues: q.queues, ownAddresses: extra.ownAddresses ?? own, now: NOW, enabled: extra.enabled ?? on });
 
-	console.log("# copie d'un envoi accepte il y a une minute, hors To et Cc : un job archive retarde, puis refresh-thread");
+	console.log("# copie d'un envoi accepte il y a une minute, hors To et Cc : un job archive retarde");
 	{
 		const c = await copy();
 		const q = fakeQueues();
@@ -146,8 +146,8 @@ async function main() {
 		assert(o.jobId === sentArchiveJobId({ cause: "copy", ref: c.m.id, mailboxId: f.inbox.id, threadId: c.threadId }), `jobId de cause copy (${o.jobId})`);
 		assert(String(o.jobId).startsWith("sent-archive-copy-") && !String(o.jobId).includes(":"), "jobId copy sans « : »");
 		assert(o.attempts >= 3 && o.backoff?.type === "exponential" && o.removeOnComplete === true && o.removeOnFail === false, `rejeu du job (${JSON.stringify(o)})`);
-		assert(q.search.length === 1 && q.search[0].name === "refresh-thread" && q.search[0].data.threadId === c.threadId, "refresh-thread du fil");
-		assert(q.search[0].opts.jobId === `ss2i-refresh-thread-${c.threadId}` && q.search[0].opts.delay === 5_000, `options de refresh-thread (${JSON.stringify(q.search[0].opts)})`);
+		// F1, defaut 4 : l'index est rafraichi par le worker smtp apres le job mail:move, pas sur delai fixe.
+		assert(q.search.length === 0, `aucun refresh-thread a la mise en file (${q.search.length})`);
 	}
 
 	console.log("# adresse de l'identite en To ou en Cc : un envoi a soi-meme reste en Inbox");

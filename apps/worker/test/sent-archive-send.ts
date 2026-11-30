@@ -1,7 +1,7 @@
 // Archivage apres envoi (docs/plans/archive-apres-envoi.md, MT4) : archiveAfterSend (lib/sent-archive.ts),
 // step « archive » de l'afterCommit de send-mail.ts. Un reply ou un forward accepte met en file
 // l'archivage du placement Inbox du fil (job mail:move op archive marque sentArchive, jobId sans
-// « : », attempts >= 3 car moveMail ne rejoue pas lui-meme une collision), puis refresh-thread.
+// « : », attempts >= 3 car moveMail ne rejoue pas lui-meme une collision) ; le refresh-thread est celui du worker smtp.
 // Rend queued / skipped / kept (garde A) / no-archive. File factice ; moveMail reel pour le rejeu.
 // Base de test : voir mcp-test-env.ts, ou dans le service node de compose.tools.yml :
 //   scripts/test.sh worker apps/worker/test/sent-archive-send.ts
@@ -115,7 +115,7 @@ async function main() {
 		...extra,
 	});
 
-	console.log("# reply, Inbox aux seuls messages lus anterieurs : un job archive, puis refresh-thread");
+	console.log("# reply, Inbox aux seuls messages lus anterieurs : un job archive");
 	{
 		const t = await reply({ from: CLIENT, seen: true, date: BEFORE });
 		const q = fakeQueues();
@@ -133,8 +133,12 @@ async function main() {
 		assert(o.jobId === sentArchiveJobId({ cause: "send", ref: "ledger-1", mailboxId: f.inbox.id, threadId: t.threadId }), `jobId (${o.jobId})`);
 		assert(!String(o.jobId).includes(":"), "jobId sans « : »");
 		assert(o.attempts >= 3 && o.backoff?.type === "exponential" && o.removeOnComplete?.age === 86_400 && o.removeOnFail === false, `rejeu du job, termine garde 24 h pour la garde B (${JSON.stringify(o)})`);
-		assert(q.search.length === 1 && q.search[0].name === "refresh-thread" && q.search[0].data.threadId === t.threadId, "refresh-thread du fil");
-		assert(q.search[0].opts.jobId === `ss2i-refresh-thread-${t.threadId}` && q.search[0].opts.delay === 5_000, `options de refresh-thread (${JSON.stringify(q.search[0].opts)})`);
+		// F1, defaut 4 : pas de refresh-thread sur delai fixe ici ; l'index est rafraichi par le worker
+		// smtp apres l'execution de chaque job mail:move (le fil a alors vraiment change de dossier).
+		assert(q.search.length === 0, `aucun refresh-thread a la mise en file (${q.search.length})`);
+		const worker = readFileSync(new URL("../server/plugins/smtp-worker.ts", import.meta.url), "utf8");
+		const run = worker.indexOf("await moveMail(job.data, imapInstances)");
+		assert(run > 0 && /finally \{[\s\S]*?"refresh-thread"/.test(worker.slice(run, run + 400)), "smtp-worker : refresh-thread dans le finally du job mail:move");
 
 		// Le worker execute le job : le fil part, un second appel identique ne trouve plus de ligne Inbox.
 		await moveMail(d, new Map());

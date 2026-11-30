@@ -49,12 +49,11 @@ type SendQueues = {
 		getJob?: (id: string) => Promise<{ isCompleted: () => Promise<boolean> } | undefined | null>;
 	};
 	smtpEvents: unknown;
-	searchIngestQueue: { add: (name: string, data: any, opts?: any) => Promise<unknown> };
 };
 
 // Un reply ou un forward vient d'etre accepte par le SMTP : met en file l'archivage du placement Inbox
 // de son fil (job mail:move op archive marque sentArchive, que moveMail regarde a nouveau avant de
-// deplacer), puis le rafraichissement de l'index du fil. "queued" : le fil part ; "kept" : la garde A
+// deplacer ; l'index du fil est rafraichi par le worker smtp apres le job). "queued" : le fil part ; "kept" : la garde A
 // l'a retenu (message d'un tiers non lu ou recu apres l'envoi) ; "no-archive" : dossier Archive
 // introuvable ; "skipped" : rien a ranger (pas de fil, mail automatique, reglage inactif, fil deja
 // hors de l'Inbox). Le resultat dit si le fil a quitte l'Inbox : point d'accroche de la relance sans
@@ -126,11 +125,7 @@ export async function archiveAfterSend(
 		console.warn(`[sent-archive] ${row.id} : pas de dossier Archive pour l'identite ${r.identityId}, fil ${threadId} laisse en Inbox`);
 		return "no-archive";
 	}
-	await deps.queues.searchIngestQueue.add(
-		"refresh-thread",
-		{ threadId },
-		{ jobId: `ss2i-refresh-thread-${threadId}`, delay: 5_000, removeOnComplete: true, removeOnFail: true },
-	);
+	// Pas de refresh-thread ici : le worker smtp rafraichit l'index du fil apres chaque job mail:move.
 	return "queued";
 }
 
@@ -218,10 +213,5 @@ export async function rearchiveOwnCopy(
 		console.warn(`[sent-archive] copie ${m.id} : pas de dossier Archive pour l'identite ${box.identityId}, fil ${m.threadId} laisse en Inbox`);
 		return "no-archive";
 	}
-	await deps.queues.searchIngestQueue.add(
-		"refresh-thread",
-		{ threadId: m.threadId },
-		{ jobId: `ss2i-refresh-thread-${m.threadId}`, delay: 5_000, removeOnComplete: true, removeOnFail: true },
-	);
 	return "queued";
 }

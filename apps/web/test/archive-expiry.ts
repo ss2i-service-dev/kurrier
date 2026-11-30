@@ -354,8 +354,9 @@ test("classique, mail ouvert : « Archiver pour… » a cote d'Archive (a), icon
 test("classique, vue du mail : encart « Disparait le » avec « Garder » (KExpiryNotice) dans les deux pages du fil, starred transmis", () => {
 	for (const f of THREAD_PAGES) {
 		const s = code(f);
-		assert.match(s, /fetchThreadExpiry\(threadId, activeMailbox\.id\)/, f);
-		assert.match(s, /<KExpiryNotice\b[^>]*threadId=\{threadId\}[^>]*mailboxId=\{activeMailbox\.id\}[^>]*expiresAt=\{expiry\.expiresAt\}/, f);
+		// `here` : dossier reel du fil quand il a quitte celui de l'URL (thread-placement.ts).
+		assert.match(s, /fetchThreadExpiry\(threadId, (?:activeMailbox\.id|here)\)/, f);
+		assert.match(s, /<KExpiryNotice\b[^>]*threadId=\{threadId\}[^>]*mailboxId=\{(?:activeMailbox\.id|here)\}[^>]*expiresAt=\{expiry\.expiresAt\}/, f);
 		assert.match(s, /expiry\.expiresAt && /, "seulement avec une echeance");
 		assert.match(s, /starred=\{expiry\.starred\}/, `${f} : starred vers ThreadItem`);
 	}

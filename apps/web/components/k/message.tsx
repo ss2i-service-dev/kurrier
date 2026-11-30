@@ -126,6 +126,11 @@ function KMessage({
 
 	if (!expanded) {
 		return (
+			<>
+			{/* SS2i : touche « b » sur un message replie : le deplie et ouvre la fenetre de blocage. */}
+			{senderAddress.includes("@") && !fromMe && (
+				<button type="button" hidden data-ss2i-shortcut="block-sender" data-thread-index={threadIndex} onClick={() => { setExpanded(true); setBlockTarget({ kind: "address", value: senderAddress }); }} />
+			)}
 			<button
 				type="button"
 				onClick={() => setExpanded(true)}
@@ -142,6 +147,7 @@ function KMessage({
 					{listDate(message.createdAt)}
 				</time>
 			</button>
+			</>
 		);
 	}
 
@@ -179,6 +185,10 @@ function KMessage({
 
 			{blockTarget && (
 				<BlockSenderModal kind={blockTarget.kind} value={blockTarget.value} opened onClose={() => setBlockTarget(null)} />
+			)}
+			{/* SS2i : cible de la touche « b » (public/ss2i-shortcuts.js), le menu du message n'etant pas rendu ferme. */}
+			{senderAddress.includes("@") && !fromMe && (
+				<button type="button" hidden data-ss2i-shortcut="block-sender" data-thread-index={threadIndex} onClick={() => setBlockTarget({ kind: "address", value: senderAddress })} />
 			)}
 
 			{/* En-tete */}

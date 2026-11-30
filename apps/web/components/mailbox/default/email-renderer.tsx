@@ -268,6 +268,8 @@ function EmailRenderer({
 	// ss2i : blocage de l'expediteur depuis le menu (le serveur refuse domaines grand public et personnels).
 	const senderAddress = normalizeAddress(getMessageAddress(message, "from") ?? "");
 	const senderDomain = emailDomain(senderAddress);
+	// SS2i : touche « b » (public/ss2i-shortcuts.js) jamais sur un message envoye par soi.
+	const fromMe = ownAddresses.some((a) => normalizeAddress(a) === senderAddress);
 	const [blockTarget, setBlockTarget] = useState<{ kind: "address" | "domain"; value: string } | null>(null);
 
 	const downloadEml = async () => {
@@ -427,6 +429,10 @@ function EmailRenderer({
 					opened
 					onClose={() => setBlockTarget(null)}
 				/>
+			)}
+			{/* SS2i : cible de la touche « b » (public/ss2i-shortcuts.js), le menu du message n'etant pas rendu ferme. */}
+			{senderAddress.includes("@") && !fromMe && (
+				<button type="button" hidden data-ss2i-shortcut="block-sender" data-thread-index={threadIndex} onClick={() => setBlockTarget({ kind: "address", value: senderAddress })} />
 			)}
 			<div className={"grid grid-cols-12"}>
 				<div className={"col-span-12"}>

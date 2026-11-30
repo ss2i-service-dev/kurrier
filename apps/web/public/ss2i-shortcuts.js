@@ -28,6 +28,7 @@
     ["selectAll", ["Ctrl+a"], "Tout selectionner (les mails de la liste affichee)", () => toutSelectionner()],
     ["delete", ["e", "#"], "Supprimer (le mail ouvert ou les mails coches)", () => surMailOuSelection("Delete")],
     ["unread", ["u"], "Marquer non lu et revenir a la liste", () => marquerNonLu()],
+    ["blockSender", ["b"], "Bloquer l'expediteur du mail ouvert (avec confirmation)", () => bloquerExpediteur()],
     ["search", ["/"], "Rechercher", () => focaliserRecherche()],
     ["help", ["?"], "Afficher cette aide", () => basculerAide()],
     // Nouvelle interface seulement : navigation dans la liste. Fermeture du fil : les deux.
@@ -200,6 +201,24 @@
     if (!dansUnMail()) return false;
     if (nouvelle() && cliquerK("unread")) return true;
     const cible = Array.from(document.querySelectorAll('button[aria-label="Mark as unread"]')).find(visible);
+    if (cible) cible.click();
+    return Boolean(cible);
+  };
+
+  // Ouvre la fenetre « Bloquer l'expediteur » du dernier message du fil qui ne vient pas de soi.
+  // L'entree « Bloquer » vit dans le menu du message, non rendu tant qu'il est ferme : chaque message
+  // porte un bouton cache data-ss2i-shortcut="block-sender" (email-renderer.tsx, k/message.tsx, replie compris).
+  // Cache, il n'a pas d'offsetParent : on juge la visibilite du message qui le porte (fil d'un
+  // onglet interne masque ou liste inert exclus). La fenetre demande confirmation (Samuel le 30/11/2026).
+  const bloquerExpediteur = () => {
+    if (!dansUnMail()) return false;
+    if (document.querySelector('[role="dialog"], [role="menu"]')) return false;
+    // Le plus recent par index chronologique (data-thread-index) : l'ordre d'affichage du fil est
+    // au choix de l'utilisateur (thread-order.ts), le dernier du DOM peut etre le plus ancien.
+    const cible = Array.from(document.querySelectorAll('button[data-ss2i-shortcut="block-sender"]'))
+      .filter((b) => visible(b.parentElement))
+      .sort((x, y) => Number(x.dataset.threadIndex) - Number(y.dataset.threadIndex))
+      .pop();
     if (cible) cible.click();
     return Boolean(cible);
   };

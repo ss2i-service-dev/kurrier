@@ -24,4 +24,6 @@ export * from "./cleanup-eligible";
 export * from "./cleanup-match";
 export * from "./sent-archive";
 export * from "./follow-up";
+export * from "./follow-up-corpus";
 export * from "./follow-up-detect";
+export * from "./follow-up-learn";

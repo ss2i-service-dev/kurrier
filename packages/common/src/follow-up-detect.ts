@@ -3,17 +3,7 @@
 // signature, lignes « > » et URL retirees) et dit s'il attend une reponse, avec l'echeance qu'il cite. Rend le contrat
 // de MT14 (FollowUpVerdict) ; `reason` est la regle declenchee, vide si rien n'est attendu. En cas de doute : faux.
 import { parisDay, type FollowUpVerdict } from "./follow-up";
-
-// Minuscules, sans accent, apostrophes et tirets typographiques ramenes aux ASCII : les regles ne s'ecrivent qu'une fois.
-const fold = (s: string): string =>
-	s
-		.normalize("NFD")
-		.replace(/\p{M}/gu, "")
-		.toLowerCase()
-		.replace(/[‘’ʼ`]/g, "'")
-		.replace(/[‐‑]/g, "-")
-		.replace(/[  ]/g, " ")
-		.replace(/\r\n?/g, "\n");
+import { followUpFold as fold } from "./follow-up-learn";
 
 // Debut de l'historique cite (apres pliage).
 const QUOTE_START = /^(?:-{2,}\s*(?:original message|forwarded message|message d'origine|message transfere|message transmis)|_{5,}\s*$|begin forwarded message)/;
@@ -74,6 +64,9 @@ const RULES: Rule[] = [
 	{ label: "attente : looking forward", re: /\b(?:look(?:ing)? forward to (?:hearing|your|receiving|getting|a (?:reply|response))|(?:awaiting|await) your|waiting (?:for|on) your|waiting to hear|(?:hope|hoping) to hear)\b/ },
 	{ label: "demande : i need your", re: /\bi (?:need|require|would need|'d need) (?:your|a|an|the) (?:confirmation|answer|reply|response|input|feedback|approval|validation)\b/ },
 ];
+
+// Libelles des regles integrees, donnes au LLM qui explique un cas manque (MT30 et suivantes).
+export const FOLLOW_UP_RULE_LABELS: string[] = RULES.map((r) => r.label);
 
 // Sortie de la regle : premiere phrase redigee qui declenche une regle, apres retrait des formules de courtoisie.
 function triggered(body: string): string | null {

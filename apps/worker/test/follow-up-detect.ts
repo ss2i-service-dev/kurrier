@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { followUpDueAt, parseFollowUpVerdict } from "../../../packages/common/src/follow-up";
+import { FOLLOW_UP_NEGATIVE_CORPUS } from "../../../packages/common/src/follow-up-corpus";
 import { detectFollowUp, followUpBody } from "../../../packages/common/src/follow-up-detect";
 
 let failures = 0;
@@ -73,32 +74,8 @@ const POSITIFS: Row[] = [
 	["Merci de me confirmer avant le 20 décembre, idéalement d'ici mardi.", true, "2026-12-01"],
 ];
 
-const NEGATIFS: Row[] = [
-	["Merci beaucoup.", false],
-	["Parfait, merci !", false],
-	["Bien reçu, merci.", false],
-	["Ok pour moi.", false],
-	["Thanks!", false],
-	["Thank you, received.", false],
-	["Je vous remercie de votre retour rapide.", false],
-	["Merci pour votre retour.", false],
-	["Voici le devis en pièce jointe.", false],
-	["Je vous transmets le document pour information.", false],
-	["Please find attached the invoice.", false],
-	["Veuillez trouver ci-joint le compte rendu.", false],
-	["N'hésitez pas si vous avez des questions.", false],
-	["Merci. N'hésitez pas à me contacter si besoin.", false],
-	["Let me know if you have any questions.", false],
-	["Feel free to reach out if you need anything.", false],
-	["Je reste à votre disposition.", false],
-	["Le dossier est en attente de validation par la direction.", false],
-	["On vous envoie ça demain.", false],
-	["I will send it by Friday.", false],
-	["Je vous appelle avant 18h.", false],
-	["Voir https://exemple.fr/page?id=3&x=2 pour le détail.", false],
-	["Le lien : www.exemple.fr/doc?v=1", false],
-	["", false],
-];
+// Corpus partage avec l'apprentissage (motif refuse s'il en touche un) : les anciens NEGATIFS et CITES a faux y sont.
+const NEGATIFS: Row[] = FOLLOW_UP_NEGATIVE_CORPUS.map((t) => [t, false]);
 
 const CITES: [label: string, text: string, expects: boolean][] = [
 	[

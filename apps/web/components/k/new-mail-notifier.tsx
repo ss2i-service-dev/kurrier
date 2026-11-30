@@ -11,6 +11,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { kInboxPulse } from "@/lib/actions/k-pulse";
+import { pulseRefreshReason, type PulseSnapshot } from "@/lib/pulse-refresh";
 import { tabSectionOf, tabTitle } from "@/lib/tab-identity";
 
 const POLL_MS = 20_000;
@@ -185,7 +186,7 @@ export default function KNewMailNotifier({ nouvelle }: { nouvelle: boolean }) {
 	soundRef.current = soundOn && nouvelle;
 	const badgeRef = useRef(nouvelle);
 	badgeRef.current = nouvelle;
-	const latest = useRef<string | null | undefined>(undefined);
+	const last = useRef<PulseSnapshot | undefined>(undefined);
 	const pendingRefresh = useRef(false);
 
 	useEffect(() => {
@@ -217,11 +218,13 @@ export default function KNewMailNotifier({ nouvelle }: { nouvelle: boolean }) {
 			if (stopped) return;
 			if (res) {
 				if (badgeRef.current) applyBadge(res.unread);
-				const prev = latest.current;
-				latest.current = res.latest;
-				const isNew = prev !== undefined && !!res.latest && (!prev || res.latest > prev);
-				if (isNew) {
-					if (soundRef.current) playChime();
+				const prev = last.current;
+				last.current = { latest: res.latest, threads: res.threads };
+				// « new » : son et rafraichissement ; « moved » : le nombre de fils de l'Inbox a change sans
+				// nouveau mail (fil range par le worker), rafraichissement seul.
+				const reason = pulseRefreshReason(prev, last.current);
+				if (reason) {
+					if (reason === "new" && soundRef.current) playChime();
 					if (document.visibilityState === "visible") router.refresh();
 					else pendingRefresh.current = true;
 				}

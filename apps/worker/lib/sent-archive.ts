@@ -4,11 +4,19 @@
 // des boites de l'identite deja en base, sans appel IMAP), inactif ailleurs (archiveOnSendFor de
 // @common). Workspace introuvable ou lecture en erreur -> false, on ne range pas sans certitude.
 // archiveAfterSend : step « archive » d'un envoi accepte (send-mail.ts).
+// rearchiveOwnCopy : garde B, sa propre copie revenue en Inbox (message-payload-parser.ts).
 // Ce fichier n'importe jamais message-payload-parser.ts (import circulaire, il sert aussi a la
 // garde B de l'ingestion).
-import { db, mailboxes, mailboxThreads, messages, workspaces } from "@db";
-import { archiveOnSendFor, isGmailMailboxMetas, sentArchiveBlockedThreads, sentArchiveJobId } from "@common";
-import { and, eq } from "drizzle-orm";
+import { db, draftMessages, identities, mailboxes, mailboxThreads, messages, workspaces } from "@db";
+import {
+	addressedTo,
+	archiveOnSendFor,
+	isGmailMailboxMetas,
+	SENT_ARCHIVE_COPY_MAX_AGE_MS,
+	sentArchiveBlockedThreads,
+	sentArchiveJobId,
+} from "@common";
+import { and, eq, inArray } from "drizzle-orm";
 import { enqueueArchiveMove, inboxImapSynced } from "./archive-enqueue";
 
 export async function archiveOnSendEnabled(
@@ -116,6 +124,89 @@ export async function archiveAfterSend(
 		"refresh-thread",
 		{ threadId },
 		{ jobId: `ss2i-refresh-thread-${threadId}`, delay: 5_000, removeOnComplete: true, removeOnFail: true },
+	);
+	return "queued";
+}
+
+// Garde B : la copie d'un envoi parti de courrier revient dans une Inbox (liste, alias) et y est
+// ingeree normalement (la base ne ment pas a l'IMAP) ; un job archive retarde de 3 s la range, apres
+// le move eventuel du step d'envoi. Conditions : dossier Inbox, identite du dossier absente de To et
+// Cc (un envoi a soi-meme reste), Message-ID dans le ledger d'une identite du proprietaire accepte
+// depuis moins de 24 h (un backfill d'historique ne range rien), reglage actif, garde A. Meme
+// retour que archiveAfterSend. Jamais de creation du dossier Archive ici (ingestion).
+export async function rearchiveOwnCopy(
+	m: { id: string; threadId: string; mailboxId: string; messageId: string | null; to: unknown; cc: unknown },
+	deps: {
+		queues: SendQueues;
+		ownAddresses: string[];
+		now?: Date;
+		enabled?: typeof archiveOnSendEnabled;
+	},
+): Promise<"queued" | "skipped" | "kept" | "no-archive"> {
+	if (!m.messageId) return "skipped";
+	const [box] = await db
+		.select({
+			id: mailboxes.id,
+			kind: mailboxes.kind,
+			identityId: mailboxes.identityId,
+			ownerId: mailboxes.ownerId,
+			workspaceId: mailboxes.workspaceId,
+			identity: identities.value,
+		})
+		.from(mailboxes)
+		.leftJoin(identities, eq(identities.id, mailboxes.identityId))
+		.where(eq(mailboxes.id, m.mailboxId))
+		.limit(1);
+	if (!box || box.kind !== "inbox" || !box.identityId) return "skipped";
+	if (box.identity && addressedTo(m, box.identity)) return "skipped";
+
+	const own = await db.select({ id: identities.id }).from(identities).where(eq(identities.ownerId, box.ownerId));
+	if (!own.length) return "skipped";
+	const [sent] = await db
+		.select({ id: draftMessages.id, acceptedAt: draftMessages.acceptedAt, rendered: draftMessages.rendered })
+		.from(draftMessages)
+		.where(and(eq(draftMessages.messageId, m.messageId), inArray(draftMessages.identityId, own.map((i) => i.id))))
+		.limit(1);
+	if (!sent || sent.rendered?.autoMail) return "skipped";
+	const acceptedAt = sent.acceptedAt;
+	const now = deps.now ?? new Date();
+	if (!acceptedAt || now.getTime() - acceptedAt.getTime() > SENT_ARCHIVE_COPY_MAX_AGE_MS) return "skipped";
+	const enabled = deps.enabled ?? archiveOnSendEnabled;
+	if (!(await enabled(box.workspaceId, String(sent.rendered?.senderUserId ?? box.ownerId), box.identityId))) return "skipped";
+
+	const inboxMsgs = await db
+		.select({ id: messages.id, threadId: messages.threadId, from: messages.from, seen: messages.seen, date: messages.date, createdAt: messages.createdAt })
+		.from(messages)
+		.where(and(eq(messages.threadId, m.threadId), eq(messages.mailboxId, box.id)));
+	if (sentArchiveBlockedThreads(inboxMsgs, deps.ownAddresses, acceptedAt).has(m.threadId)) {
+		console.info(`[sent-archive] copie ${m.id} : fil ${m.threadId} garde en Inbox (message d'un tiers non lu ou recu apres l'envoi)`);
+		return "kept";
+	}
+
+	const outcome = await enqueueArchiveMove({
+		src: { id: box.id, identityId: box.identityId, ownerId: box.ownerId, workspaceId: box.workspaceId },
+		threadIds: [m.threadId],
+		imapSynced: await inboxImapSynced(box.id),
+		queues: deps.queues,
+		create: false,
+		sentArchive: { acceptedAt: acceptedAt.toISOString() },
+		jobOpts: {
+			attempts: 3,
+			backoff: { type: "exponential", delay: 1500 },
+			removeOnComplete: true,
+			removeOnFail: false,
+			delay: 3000,
+			jobId: sentArchiveJobId({ cause: "copy", ref: m.id, mailboxId: box.id, threadId: m.threadId }),
+		},
+	});
+	if (outcome === "no-archive") {
+		console.warn(`[sent-archive] copie ${m.id} : pas de dossier Archive pour l'identite ${box.identityId}, fil ${m.threadId} laisse en Inbox`);
+		return "no-archive";
+	}
+	await deps.queues.searchIngestQueue.add(
+		"refresh-thread",
+		{ threadId: m.threadId },
+		{ jobId: `ss2i-refresh-thread-${m.threadId}`, delay: 5_000, removeOnComplete: true, removeOnFail: true },
 	);
 	return "queued";
 }

@@ -22,6 +22,7 @@ import { upsertMailSubscription } from "./mail-subscriptions";
 import {upsertWorkspaceSharedContactFromMessage} from "../lib/message-parser-contacts";
 import { enqueueCrmLinks, type CrmLinkRequest } from "../lib/crm/enqueue";
 import { isOwnMessage } from "./own-message";
+import { rearchiveOwnCopy } from "./sent-archive";
 
 const SEARCH_BATCH_SIZE = 100;
 const WEBHOOK_BATCH_SIZE = 100;
@@ -446,7 +447,8 @@ export async function parseAndStoreEmail(
 	// ss2i : un message ecrit par le proprietaire (il s'est mis en copie, un alias dev@ le lui
 	// renvoie) entre lu, ligne de liste comprise : seen est pose avant l'insertion, donc compte
 	// dans mailbox_threads.unread_count par upsertMailboxThreadItem.
-	const own = isOwnMessage(getFromAddress(parsed)?.email, await ownerEmailAddresses(ownerId));
+	const ownAddresses = await ownerEmailAddresses(ownerId);
+	const own = isOwnMessage(getFromAddress(parsed)?.email, ownAddresses);
 	const serverSeen = (decoratedParsed as any).seen === true;
 	if (own) (decoratedParsed as any).seen = true;
 
@@ -471,6 +473,25 @@ export async function parseAndStoreEmail(
 			);
 		} catch (err: any) {
 			console.error("[parseAndStoreEmail] own-message seen flag enqueue failed:", err?.message ?? err);
+		}
+	}
+	// Archivage apres envoi (garde B) : la copie d'un envoi courrier revenue en Inbox est rangee.
+	// Une erreur ici ne fait jamais echouer l'ingestion.
+	if (own) {
+		try {
+			await rearchiveOwnCopy(
+				{
+					id: message.id,
+					threadId: placed.threadId,
+					mailboxId,
+					messageId: message.messageId,
+					to: message.to,
+					cc: message.cc,
+				},
+				{ queues: await getRedis(), ownAddresses },
+			);
+		} catch (err: any) {
+			console.error("[parseAndStoreEmail] sent-archive copy failed:", err?.message ?? err);
 		}
 	}
 	const thread = { id: placed.threadId };

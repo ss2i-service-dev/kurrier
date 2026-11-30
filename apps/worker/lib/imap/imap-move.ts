@@ -1,5 +1,12 @@
-import { db, mailboxes, mailboxSync, messages, mailboxThreads } from "@db";
-import { eligibleCleanupThreads, loadCleanupRule, upsertMailboxThreadItem, type CleanupRuleCtx } from "@common";
+import { db, identities, mailboxes, mailboxSync, messages, mailboxThreads } from "@db";
+import {
+	eligibleCleanupThreads,
+	loadCleanupRule,
+	sentArchiveBlockedThreads,
+	upsertMailboxThreadItem,
+	type CleanupRuleCtx,
+	type SentArchiveMark,
+} from "@common";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { ImapFlow } from "imapflow";
 import { initSmtpClient } from "./imap-client";
@@ -41,10 +48,21 @@ type MoveJob = {
 	// ss2i (nettoyage-auto-recherche) : id de la regle de nettoyage qui a poste le job (op trash,
 	// mail:cleanup-tick) ; regle et fils reverifies au debut puis sous verrou par moveMail.
 	cleanupRuleId?: string;
+	// ss2i (archive-apres-envoi) : archivage poste apres l'acceptation d'un envoi (op archive depuis
+	// l'Inbox seulement) ; garde A au debut, puis « deplace = controle » dans la transaction.
+	sentArchive?: SentArchiveMark;
 };
 
 // Job du tick : l'echeance a change entre la verification du debut et la transaction.
 class ExpiryChanged extends Error {}
+
+// ss2i (archive-apres-envoi) : seam de test (sent-archive-move.ts) : beforeTx juste avant la transaction
+// du deplacement, afterMessages dans la transaction entre l'update des messages et celui des lignes de
+// fil (hors transaction : il ne voit pas ses ecritures) ; toujours null hors test.
+export const moveMailTestHooks: { beforeTx: null | (() => Promise<void>); afterMessages?: null | (() => Promise<void>) } = {
+	beforeTx: null,
+	afterMessages: null,
+};
 
 export const moveMail = async (
 	data: MoveJob,
@@ -92,6 +110,12 @@ export const moveMail = async (
 		if (!ids.length) return;
 	}
 
+	// ss2i (archive-apres-envoi) : job d'archivage apres envoi. Autre op qu'archive ou source hors de
+	// l'Inbox : rien. Fil entier (messageIds ignore), sans echeance (expiresAt ignore) ; garde A sur les
+	// messages lus plus bas, reverifiee par la transaction. `!= null` comme cleanupRuleId.
+	const sentArchive = data.sentArchive != null ? data.sentArchive : null;
+	if (sentArchive && (op !== "archive" || srcMailbox.kind !== "inbox")) return;
+
 	// Destination mailbox
 	let destMailboxRow: typeof mailboxes.$inferSelect | undefined;
 
@@ -137,18 +161,22 @@ export const moveMail = async (
 
 	// ss2i (archive-duree-de-vie) : echeance de la ligne d'arrivee, ecrite dans la transaction du
 	// deplacement ; tout autre deplacement (ou une date invalide, passee) ecrit NULL.
-	const exp = destMailboxRow.kind === "archive" ? parseExpiry(data.expiresAt, new Date()) : null;
+	const exp = destMailboxRow.kind === "archive" && !sentArchive ? parseExpiry(data.expiresAt, new Date()) : null;
 
 	const destPath: string =
 		(destMailboxRow.metaData as any)?.imap?.path ?? destMailboxRow.name;
 
 	// Messages in thread scoped to the source mailbox
-	const threadMsgs = await db
+	let threadMsgs = await db
 		.select({
 			id: messages.id,
 			meta: messages.metaData,
 			messageId: messages.messageId,
 			threadId: messages.threadId,
+			from: messages.from,
+			seen: messages.seen,
+			date: messages.date,
+			createdAt: messages.createdAt,
 		})
 		.from(messages)
 		.where(
@@ -159,8 +187,26 @@ export const moveMail = async (
 		);
 	if (threadMsgs.length === 0) return;
 
+	// ss2i (archive-apres-envoi) : garde A sur ces lignes memes, celles que la transaction doit retrouver
+	// a l'identique. Adresses de toutes les identites mail du proprietaire de l'Inbox. Un fil qui contient
+	// un message d'un tiers non lu, ou date apres l'acceptation de l'envoi, reste ; les autres partent.
+	if (sentArchive) {
+		const own = await db
+			.select({ value: identities.value })
+			.from(identities)
+			.where(and(eq(identities.ownerId, srcMailbox.ownerId), eq(identities.kind, "email")));
+		const at = sentArchive.acceptedAt ? new Date(sentArchive.acceptedAt) : null;
+		const blocked = sentArchiveBlockedThreads(threadMsgs, own.map((r) => r.value), at && !isNaN(at.getTime()) ? at : null);
+		if (blocked.size) {
+			console.info(`[mail:move] archivage apres envoi : ${blocked.size} fil(s) gardes dans ${srcMailbox.name} (message d'un tiers non lu ou recu apres l'envoi)`);
+			ids = ids.filter((t) => !blocked.has(t));
+			threadMsgs = threadMsgs.filter((m) => !blocked.has(m.threadId));
+		}
+		if (!ids.length || !threadMsgs.length) return;
+	}
+
 	// Grain du message : seuls les messages demandes sont deplaces.
-	const plan = data.messageIds?.length && !data.expiry && !rule
+	const plan = data.messageIds?.length && !data.expiry && !rule && !sentArchive
 		? planMessageMove(threadMsgs, data.messageIds)
 		: null;
 	if (plan && !plan.messageIds.length) return;
@@ -225,6 +271,7 @@ export const moveMail = async (
 	// ont plus aucun message a la fin de la transaction (candidats au compteur, cf. countCleanup).
 	let ruleBoxes: string[] = [];
 	let cleanupLeft: string[] = [];
+	if (moveMailTestHooks.beforeTx) await moveMailTestHooks.beforeTx();
 	const expiryChanged = await db.transaction(async (tx) => {
 		// ss2i (OI 10286) : copie deja presente a l'arrivee (meme Message-ID : envoi a soi-meme,
 		// copie des Envoyes deja rangee la) : l'index unique (mailbox_id, message_id) faisait
@@ -232,15 +279,17 @@ export const moveMail = async (
 		// represente ; son UID reste dans le MOVE IMAP (byPath) et l'UID d'arrivee compte comme
 		// connu pour le curseur.
 		const mids = [...new Set(toMove.map((m) => m.messageId).filter(Boolean) as string[])];
+		const controlled = new Set(toMove.map((m) => m.id));
 		for (const part of chunks(mids, CHUNK)) {
-			const there = new Set(
-				(
-					await tx
-						.select({ messageId: messages.messageId })
-						.from(messages)
-						.where(and(eq(messages.mailboxId, destMailboxRow.id), inArray(messages.messageId, part)))
-				).map((r) => r.messageId),
-			);
+			const arrived = await tx
+				.select({ id: messages.id, messageId: messages.messageId })
+				.from(messages)
+				.where(and(eq(messages.mailboxId, destMailboxRow.id), inArray(messages.messageId, part)));
+			// ss2i (archive-apres-envoi) : un message controle deja a l'arrivee n'est pas une copie, un autre
+			// job l'y a deplace depuis la lecture (step d'envoi et copie revenue sur le meme fil) ; le
+			// supprimer comme copie effacait le fil. Tout est annule, le rejeu trouve la source vide.
+			if (sentArchive && arrived.some((r) => controlled.has(r.id))) throw new ExpiryChanged();
+			const there = new Set(arrived.map((r) => r.messageId));
 			for (const m of toMove) if (m.messageId && there.has(m.messageId)) dupIds.add(m.id);
 		}
 		if (dupIds.size) {
@@ -272,7 +321,7 @@ export const moveMail = async (
       `;
 		}
 
-		await tx
+		const moveRows = tx
 			.update(messages)
 			.set(set)
 			.where(
@@ -283,6 +332,17 @@ export const moveMail = async (
 							eq(messages.mailboxId, fromMailboxId),
 						),
 			);
+		if (sentArchive) {
+			// ss2i (archive-apres-envoi) : ce qui bouge doit etre exactement ce que la garde A a juge (hors
+			// copies supprimees ci-dessus). Un message valide dans l'Inbox depuis la lecture (reponse,
+			// copie revenue) ou parti ailleurs : tout est annule et le job recommence, garde A comprise.
+			const moved = new Set((await moveRows.returning({ id: messages.id })).map((r) => r.id));
+			const want = toMove.filter((m) => !dupIds.has(m.id));
+			if (moved.size !== want.length || want.some((m) => !moved.has(m.id))) throw new ExpiryChanged();
+			if (moveMailTestHooks.afterMessages) await moveMailTestHooks.afterMessages();
+		} else {
+			await moveRows;
+		}
 
 		// ss2i (archive-duree-de-vie) : job du tick, echeance revérifiee sous verrou, apres les
 		// messages (meme ordre de verrous que l'etoile cote web : messages, puis fils). Etoile,
@@ -369,6 +429,18 @@ export const moveMail = async (
 			await refreshThreadIn(tx, t, destMailboxRow.id);
 		}
 		await setArrivalExpiry(tx, [...clash], destMailboxRow.id, exp);
+		// ss2i (archive-apres-envoi) : un message du fil valide dans l'Inbox apres la photo de l'update des
+		// messages (READ COMMITTED : deux instructions, deux photos) resterait dans l'Inbox sans ligne de
+		// liste, la ligne partie en Archive : une reponse invisible. Tout est annule et le job recommence,
+		// sa garde A juge le fil avec ce message.
+		if (sentArchive) {
+			const [left] = await tx
+				.select({ id: messages.id })
+				.from(messages)
+				.where(and(inArray(messages.threadId, ids), eq(messages.mailboxId, fromMailboxId)))
+				.limit(1);
+			if (left) throw new ExpiryChanged();
+		}
 		// ss2i (nettoyage-auto-recherche) : lu apres l'ecriture de la ligne Corbeille du fil, point ou
 		// deux jobs de la meme regle sur deux dossiers du meme fil se succedent (collision ci-dessous) :
 		// seul le dernier voit le fil sorti de tous les dossiers de la regle.
@@ -391,7 +463,7 @@ export const moveMail = async (
 		},
 	);
 	if (expiryChanged) {
-		if (expiryRetry >= 3) throw new Error(`[mail:move] ${rule ? "regle ou fils de nettoyage changes" : "echeances changees"} pendant le job (${fromMailboxId}) : rien deplace, rejoue plus tard`);
+		if (expiryRetry >= 3) throw new Error(`[mail:move] ${rule ? "regle ou fils de nettoyage changes" : sentArchive ? "fil change (archivage apres envoi)" : "echeances changees"} pendant le job (${fromMailboxId}) : rien deplace, rejoue plus tard`);
 		return moveMail(data, imapInstances, expiryRetry + 1);
 	}
 

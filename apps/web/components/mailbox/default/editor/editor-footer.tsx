@@ -19,6 +19,10 @@ import { MessageEntity } from "@db";
 import ScheduleSend from "@/components/mailbox/default/editor/schedule-send";
 import {createAttachmentUploadUrl, createComposeAttachmentPreview} from "@/lib/actions/uploads-actions";
 import { Viewer } from "@/components/k/attachments";
+import { useParams } from "next/navigation";
+import FollowUpToggle from "@/components/mailbox/default/editor/follow-up-toggle";
+import { parseFollowUpForce } from "@common/follow-up-learn";
+import type { FetchIdentityMailboxListResult } from "@/lib/actions/mailbox";
 import { previewModeFor, toPreviewFile } from "@/lib/compose-attachment-preview";
 
 type UploadItem = {
@@ -45,20 +49,30 @@ const formatBytes = (n: number) => {
 export default function EditorFooter({
 	formatOpen = false,
 	onToggleFormat,
+	bodyText,
 }: {
 	formatOpen?: boolean;
 	onToggleFormat?: () => void;
+	// ss2i : texte redige seul (champ `text`), juge en direct par le bouton « Reponse attendue ? ».
+	bodyText?: string;
 } = {}) {
 	const nouvelle = useNouvelle();
 	const sigSlot = useKSignatureSlot();
 	const t = useK();
+	const params = useParams() as { identityPublicId?: string };
 	const { state } = useDynamicContext<{
 		isPending: boolean;
 		message: MessageEntity;
+		showEditorMode?: string;
+		identityMailboxes?: FetchIdentityMailboxListResult;
 		signatureHtml?: string;
 		draftRow?: MessageEntity | null;
 		draft?: DraftContext;
 	}>();
+	// ss2i : identite de l'editeur, pour le reglage de relance du bouton « Reponse attendue ? ».
+	const identityId = (state.identityMailboxes ?? []).find(
+		(im) => im.identity.publicId === params.identityPublicId,
+	)?.identity.id;
 
 	// ss2i : brouillon repris, pieces jointes et choix de signature enregistres.
 	const draftMeta = (state.draftRow?.metaData as any)?.draft ?? null;
@@ -487,6 +501,12 @@ export default function EditorFooter({
 						{scheduledLabel ? `${t("Scheduled", "Programmé")} · ${scheduledLabel}` : t("Send", "Envoyer")}
 					</Button>
 					<ScheduleSend onLabelChange={setScheduledLabel} />
+					<FollowUpToggle
+						bodyText={bodyText ?? ""}
+						initialForce={parseFollowUpForce(draftMeta?.followUpForce)}
+						compose={state.showEditorMode === "compose"}
+						identityId={identityId}
+					/>
 				</div>
 
 				{nouvelle ? (

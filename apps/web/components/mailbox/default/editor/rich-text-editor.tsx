@@ -296,7 +296,7 @@ export const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(
 					{nouvelle && !(state.rfcStyle && isForward) && <div ref={setSigSlot} className="k-sig-slot" />}
 					{!state.rfcStyle || isForward ? quoteEditor : null}
 					{nouvelle && state.rfcStyle && isForward && <div ref={setSigSlot} className="k-sig-slot" />}
-					<EditorFooter formatOpen={formatOpen} onToggleFormat={toggleFormat} />
+					<EditorFooter bodyText={textValue} formatOpen={formatOpen} onToggleFormat={toggleFormat} />
 				</RichTextEditor>
 
 				{/*<span className="text-xs text-neutral-500">*/}

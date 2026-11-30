@@ -108,6 +108,33 @@ test("les ticks existants restent inchanges", () => {
 	assert.match(schedulerCall("cleanup-tick-scheduler"), /"mail:cleanup-tick"/);
 });
 
+// MT34 : l'objet rendered (fige sur la ligne a l'acceptation) porte l'etat force du bouton « Reponse
+// attendue ? » et le texte redige, que followUpAfterSend relit.
+function renderedBody(): string {
+	const start = send.indexOf("rendered: {");
+	assert.ok(start >= 0, "objet rendered absent");
+	const end = send.indexOf("\n\t\t\t},", start);
+	assert.ok(end > start, "fin de l'objet rendered introuvable");
+	return send.slice(start, end);
+}
+
+test("rendered : followUpForce suit autoMail, passe par parseFollowUpForce", () => {
+	const body = renderedBody();
+	assert.match(body, /autoMail,\n(\t+\/\/[^\n]*\n)*\t+followUpForce: parseFollowUpForce\(decodedForm\.followUpForce\),/);
+	assert.match(send, /import \{[^}]*\bparseFollowUpForce\b[^}]*\} from "@common"/);
+});
+
+test("rendered : followUpText = texte redige coupe a FOLLOW_UP_TEXT_MAX", () => {
+	const body = renderedBody();
+	assert.match(body, /followUpText: String\(data\.text \?\? ""\)\.slice\(0, FOLLOW_UP_TEXT_MAX\),/);
+	assert.match(send, /import \{[^}]*\bFOLLOW_UP_TEXT_MAX\b[^}]*\} from "@common"/);
+});
+
+test("rendered : aucune autre cle de relance (ni job, ni cle d'API)", () => {
+	const keys = [...renderedBody().matchAll(/\n\t+(followUp\w*):/g)].map((m) => m[1]);
+	assert.deepEqual(keys, ["followUpForce", "followUpText"]);
+});
+
 if (failures) {
 	console.error(`${failures} echec(s)`);
 	process.exit(1);

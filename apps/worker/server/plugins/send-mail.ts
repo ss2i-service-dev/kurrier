@@ -6,7 +6,7 @@ import {
 	MailComposeInput,
 } from "@schema";
 import { getMessageAddress, getMessageName } from "@common/mail-client";
-import { AUTO_MAIL_HEADER } from "@common";
+import { AUTO_MAIL_HEADER, FOLLOW_UP_TEXT_MAX, parseFollowUpForce } from "@common";
 import {
 	composeMessage,
 	formatQuoteDate,
@@ -443,6 +443,10 @@ export default defineNitroPlugin(async (nitroApp) => {
 				references,
 				attachments: attachmentBlobs.map((att) => att.item),
 				autoMail,
+				// Relance sans reponse : etat force du bouton « Reponse attendue ? » et texte redige, figes
+				// ici et relus par followUpAfterSend.
+				followUpForce: parseFollowUpForce(decodedForm.followUpForce),
+				followUpText: String(data.text ?? "").slice(0, FOLLOW_UP_TEXT_MAX),
 				apiMessageId: decodedForm.apiMessageId ? String(decodedForm.apiMessageId) : null,
 			},
 			send: (messageId) =>

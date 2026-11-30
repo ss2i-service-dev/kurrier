@@ -46,7 +46,7 @@ const addr = (address: string) => ({ value: [{ address, name: "" }], html: "", t
 async function msgIn(
 	f: Fixture,
 	mailboxId: string,
-	o: { from: string; seen: boolean; date: Date; thread?: string },
+	o: { from: string; seen: boolean; date: Date; thread?: string; to?: string },
 ): Promise<{ threadId: string; id: string; mid: string }> {
 	const threadId =
 		o.thread ?? (await db.insert(threads).values({ ownerId: f.user.id, workspaceId: f.workspace.id, lastMessageDate: o.date }).returning())[0].id;
@@ -62,7 +62,7 @@ async function msgIn(
 			subject: "fil",
 			text: "corps",
 			from: addr(o.from),
-			to: addr(o.from === CLIENT ? f.email : CLIENT),
+			to: addr(o.to ?? (o.from === CLIENT ? f.email : CLIENT)),
 			date: o.date,
 			createdAt: o.date,
 			seen: o.seen,
@@ -280,6 +280,52 @@ async function main() {
 		assert(errs.every((e) => !e), `aucune exception (${errs})`);
 		const rows = await db.select().from(mailboxThreads).where(eq(mailboxThreads.threadId, t.threadId));
 		assert((await archived(t.threadId, 2)) && rows.length === 1, `une ligne Archive, aucune ligne ni message en Inbox ${await describe(t.threadId)}`);
+	}
+
+	// F1, defaut 2 : sa propre copie arrivee en Inbox avant le move, adressee a l'identite de cette Inbox
+	// (envoi a soi-meme, ou soi-meme en Cc) : le fil reste, comme la garde B le fait pour une copie qui
+	// arrive apres.
+	console.log("# copie du proprietaire adressee a l'identite, arrivee avant le move : le fil reste en Inbox");
+	{
+		const t = await msgIn(f, f.inbox.id, { from: CLIENT, seen: true, date: BEFORE });
+		await msgIn(f, f.inbox.id, { from: f.email, seen: true, date: ACCEPTED, thread: t.threadId, to: f.email.toUpperCase() });
+		await moveMail(job([t.threadId], f.inbox.id), new Map());
+		assert(await stays(t.threadId, 2), `copie adressee a l'identite : fil en Inbox ${await describe(t.threadId)}`);
+
+		// Meme copie adressee a un autre (liste) : le fil part avec elle.
+		const l = await msgIn(f, f.inbox.id, { from: CLIENT, seen: true, date: BEFORE });
+		await msgIn(f, f.inbox.id, { from: f.email, seen: true, date: ACCEPTED, thread: l.threadId, to: "liste@example.org" });
+		await moveMail(job([l.threadId], f.inbox.id), new Map());
+		assert(await archived(l.threadId, 2), `copie adressee a une liste : en Archive ${await describe(l.threadId)}`);
+	}
+
+	// F1, defaut 1 : l'archivage ordinaire porteur d'une duree de vie perd la course contre le job apres
+	// envoi (le fil est deja en Archive, la source est vide) : son echeance est quand meme posee, sauf si
+	// la ligne Archive en porte deja une.
+	console.log("# archivage avec echeance qui perd la course contre l'archivage apres envoi : echeance posee sur la ligne Archive");
+	{
+		const X = new Date(Date.now() + 30 * 86_400_000);
+		const Y = new Date(Date.now() + 90 * 86_400_000);
+		const t = await msgIn(f, f.inbox.id, { from: CLIENT, seen: true, date: BEFORE });
+		await msgIn(f, f.inbox.id, { from: f.email, seen: true, date: ACCEPTED, thread: t.threadId });
+		await moveMail(job([t.threadId], f.inbox.id), new Map());
+		assert(await archived(t.threadId, 2), `fil deja parti en Archive par le job apres envoi ${await describe(t.threadId)}`);
+		const { sentArchive: _, ...plain } = job([t.threadId], f.inbox.id);
+		await moveMail({ ...plain, expiresAt: X.toISOString() }, new Map());
+		const r = await rowOf(t.threadId, archive.id);
+		assert(r?.expiresAt?.getTime() === X.getTime() && r.messageCount === 2 && !(await rowOf(t.threadId, f.inbox.id)), `echeance posee sur la ligne Archive (${r?.expiresAt})`);
+
+		// Une echeance deja posee n'est pas reecrite.
+		const u = await msgIn(f, archive.id, { from: CLIENT, seen: true, date: BEFORE });
+		await db.update(mailboxThreads).set({ expiresAt: Y }).where(and(eq(mailboxThreads.threadId, u.threadId), eq(mailboxThreads.mailboxId, archive.id)));
+		const { sentArchive: __, ...plain2 } = job([u.threadId], f.inbox.id);
+		await moveMail({ ...plain2, expiresAt: X.toISOString() }, new Map());
+		assert((await rowOf(u.threadId, archive.id))?.expiresAt?.getTime() === Y.getTime(), "echeance existante conservee");
+
+		// Un job sentArchive n'ecrit jamais d'echeance.
+		const v = await msgIn(f, archive.id, { from: CLIENT, seen: true, date: BEFORE });
+		await moveMail({ ...job([v.threadId], f.inbox.id), expiresAt: X.toISOString() }, new Map());
+		assert((await rowOf(v.threadId, archive.id))?.expiresAt === null, "job sentArchive : expiresAt ignore");
 	}
 
 	console.log("# job sans sentArchive : comportement inchange (pas de garde A)");

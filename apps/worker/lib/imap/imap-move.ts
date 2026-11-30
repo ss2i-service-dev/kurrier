@@ -1,13 +1,15 @@
 import { db, identities, mailboxes, mailboxSync, messages, mailboxThreads } from "@db";
 import {
+	addressedTo,
 	eligibleCleanupThreads,
+	isThirdParty,
 	loadCleanupRule,
 	sentArchiveBlockedThreads,
 	upsertMailboxThreadItem,
 	type CleanupRuleCtx,
 	type SentArchiveMark,
 } from "@common";
-import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { ImapFlow } from "imapflow";
 import { initSmtpClient } from "./imap-client";
 import {
@@ -202,6 +204,8 @@ export const moveMail = async (
 			messageId: messages.messageId,
 			threadId: messages.threadId,
 			from: messages.from,
+			to: messages.to,
+			cc: messages.cc,
 			seen: messages.seen,
 			date: messages.date,
 			createdAt: messages.createdAt,
@@ -213,6 +217,26 @@ export const moveMail = async (
 				eq(messages.mailboxId, fromMailboxId),
 			),
 		);
+	// ss2i (archive-apres-envoi) : archivage avec duree de vie arrive apres un autre job qui a deja range
+	// le fil (archivage apres envoi, autre clic) : plus rien dans la source, mais la ligne Archive existe
+	// et son echeance est celle que l'utilisateur vient de choisir ; posee si elle est nulle, jamais
+	// reecrite. exp est nul pour tout autre job (autre destination, job apres envoi).
+	if (exp) {
+		const present = new Set(threadMsgs.map((m) => m.threadId));
+		const gone = ids.filter((t) => !present.has(t));
+		if (gone.length) {
+			await db
+				.update(mailboxThreads)
+				.set({ expiresAt: exp })
+				.where(
+					and(
+						inArray(mailboxThreads.threadId, gone),
+						eq(mailboxThreads.mailboxId, destMailboxRow.id),
+						isNull(mailboxThreads.expiresAt),
+					),
+				);
+		}
+	}
 	if (threadMsgs.length === 0) return;
 
 	// ss2i (archive-apres-envoi) : garde A sur ces lignes memes, celles que la transaction doit retrouver
@@ -220,13 +244,22 @@ export const moveMail = async (
 	// un message d'un tiers non lu, ou date apres l'acceptation de l'envoi, reste ; les autres partent.
 	if (sentArchive) {
 		const own = await db
-			.select({ value: identities.value })
+			.select({ id: identities.id, value: identities.value })
 			.from(identities)
 			.where(and(eq(identities.ownerId, srcMailbox.ownerId), eq(identities.kind, "email")));
+		const ownValues = own.map((r) => r.value);
 		const at = sentArchive.acceptedAt ? new Date(sentArchive.acceptedAt) : null;
-		const blocked = sentArchiveBlockedThreads(threadMsgs, own.map((r) => r.value), at && !isNaN(at.getTime()) ? at : null);
+		const blocked = sentArchiveBlockedThreads(threadMsgs, ownValues, at && !isNaN(at.getTime()) ? at : null);
+		// Sa propre copie arrivee dans l'Inbox avant le move et adressee a l'identite de cette Inbox (To ou
+		// Cc : envoi a soi-meme) : le fil reste, comme la garde B le fait pour une copie qui arrive apres.
+		const inboxAddress = own.find((r) => r.id === srcMailbox.identityId)?.value;
+		if (inboxAddress) {
+			for (const m of threadMsgs) {
+				if (!isThirdParty(m.from, ownValues) && addressedTo(m, inboxAddress)) blocked.add(m.threadId);
+			}
+		}
 		if (blocked.size) {
-			console.info(`[mail:move] archivage apres envoi : ${blocked.size} fil(s) gardes dans ${srcMailbox.name} (message d'un tiers non lu ou recu apres l'envoi)`);
+			console.info(`[mail:move] archivage apres envoi : ${blocked.size} fil(s) gardes dans ${srcMailbox.name} (message d'un tiers non lu ou recu apres l'envoi, ou copie adressee a l'identite)`);
 			ids = ids.filter((t) => !blocked.has(t));
 			threadMsgs = threadMsgs.filter((m) => !blocked.has(m.threadId));
 		}

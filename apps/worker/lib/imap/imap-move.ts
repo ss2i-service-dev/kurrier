@@ -7,7 +7,7 @@ import {
 	type CleanupRuleCtx,
 	type SentArchiveMark,
 } from "@common";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { ImapFlow } from "imapflow";
 import { initSmtpClient } from "./imap-client";
 import {
@@ -24,6 +24,8 @@ import {
 } from "@common";
 import { resolveUids, type UidRow } from "./imap-resolve-uids";
 import { dueExpiredThreads } from "../mail-expiry";
+import { answeredFollowUps, dueFollowUps, type DueFollowUp } from "../mail-follow-up";
+import { closeFollowUps } from "../follow-up";
 
 type MoveJob = {
 	threadId: string;
@@ -51,6 +53,10 @@ type MoveJob = {
 	// ss2i (archive-apres-envoi) : archivage poste apres l'acceptation d'un envoi (op archive depuis
 	// l'Inbox seulement) ; garde A au debut, puis « deplace = controle » dans la transaction.
 	sentArchive?: SentArchiveMark;
+	// ss2i (archive-apres-envoi) : retour d'un fil relance, poste par mail:follow-up-tick (op move d'un
+	// dossier archive vers l'Inbox de la meme identite seulement) ; relances relues au debut puis sous
+	// verrou, reponses relues apres le move. messageIds et expiresAt ignores.
+	followUp?: boolean;
 };
 
 // Job du tick : l'echeance a change entre la verification du debut et la transaction. Tout job : un
@@ -59,10 +65,16 @@ class ExpiryChanged extends Error {}
 
 // ss2i (archive-apres-envoi) : seam de test (sent-archive-move.ts, move-imap.ts) : beforeTx juste avant la
 // transaction du deplacement, afterMessages dans la transaction entre l'update des messages et celui des
-// lignes de fil (hors transaction : il ne voit pas ses ecritures) ; toujours null hors test.
-export const moveMailTestHooks: { beforeTx: null | (() => Promise<void>); afterMessages?: null | (() => Promise<void>) } = {
+// lignes de fil (hors transaction : il ne voit pas ses ecritures) ; enqueue (follow-up-move.ts) remplace
+// smtpQueue.add pour le mail:set-flags d'un fil relance revenu ; toujours null hors test.
+export const moveMailTestHooks: {
+	beforeTx: null | (() => Promise<void>);
+	afterMessages?: null | (() => Promise<void>);
+	enqueue?: null | ((name: string, data: any, opts: any) => Promise<unknown>);
+} = {
 	beforeTx: null,
 	afterMessages: null,
+	enqueue: null,
 };
 
 export const moveMail = async (
@@ -117,6 +129,19 @@ export const moveMail = async (
 	const sentArchive = data.sentArchive != null ? data.sentArchive : null;
 	if (sentArchive && (op !== "archive" || srcMailbox.kind !== "inbox")) return;
 
+	// ss2i (archive-apres-envoi) : retour d'un fil relance. Autre op que move ou source hors d'un dossier
+	// archive : rien (destination verifiee plus bas). Seuls les fils dont la relance est encore due (fil
+	// toujours dans ce dossier, sans ligne Inbox) et sans reponse depuis l'envoi partent, en entier.
+	// Reverifie sous verrou dans la transaction, reponses relues apres le move.
+	const followUp = data.followUp === true;
+	if (followUp) {
+		if (op !== "move" || srcMailbox.kind !== "archive") return;
+		const due = await dueFollowUps(db, { now, mailboxId: fromMailboxId, threadIds: ids });
+		const answered = new Set((await answeredFollowUps(db, { ids: due.map((f) => f.id) })).map((a) => a.id));
+		ids = [...new Set(due.filter((f) => !answered.has(f.id)).map((f) => f.threadId))];
+		if (!ids.length) return;
+	}
+
 	// Destination mailbox
 	let destMailboxRow: typeof mailboxes.$inferSelect | undefined;
 
@@ -159,6 +184,8 @@ export const moveMail = async (
 
 	// ss2i : « corbeille -> corbeille » (Delete clique depuis la corbeille) n'a rien a deplacer.
 	if (destMailboxRow.id === fromMailboxId) return;
+	// Fil relance : l'Inbox seulement (une autre identite est deja refusee ci-dessus).
+	if (followUp && destMailboxRow.kind !== "inbox") return;
 
 	// ss2i (archive-duree-de-vie) : echeance de la ligne d'arrivee, ecrite dans la transaction du
 	// deplacement ; tout autre deplacement (ou une date invalide, passee) ecrit NULL.
@@ -207,7 +234,7 @@ export const moveMail = async (
 	}
 
 	// Grain du message : seuls les messages demandes sont deplaces.
-	const plan = data.messageIds?.length && !data.expiry && !rule && !sentArchive
+	const plan = data.messageIds?.length && !data.expiry && !rule && !sentArchive && !followUp
 		? planMessageMove(threadMsgs, data.messageIds)
 		: null;
 	if (plan && !plan.messageIds.length) return;
@@ -272,8 +299,25 @@ export const moveMail = async (
 	// ont plus aucun message a la fin de la transaction (candidats au compteur, cf. countCleanup).
 	let ruleBoxes: string[] = [];
 	let cleanupLeft: string[] = [];
+	// ss2i (archive-apres-envoi) : fil relance revenu -> id de sa relance passee fired et message passe non lu.
+	let fired = new Map<string, { followUpId: string; messageId: string }>();
 	if (moveMailTestHooks.beforeTx) await moveMailTestHooks.beforeTx();
 	const expiryChanged = await db.transaction(async (tx) => {
+		fired = new Map();
+		// ss2i (archive-apres-envoi) : relances d'abord (ordre de verrous : relances, messages, fils). Fil
+		// relance : relances relues et verrouillees ; close, repoussee, fil sorti du dossier ou revenu dans
+		// l'Inbox depuis le debut du job (autre job du meme fil compris) : tout est annule et le job
+		// recommence, son debut ne garde que ce qui est encore du. Tout autre move de fils entiers depuis
+		// un dossier archive clot leur relance (`moved`) : le fil ne reviendra pas d'un dossier choisi.
+		let due: DueFollowUp[] = [];
+		if (followUp) {
+			due = await dueFollowUps(tx, { now, mailboxId: fromMailboxId, threadIds: ids, forUpdate: true });
+			const still = new Set(due.map((f) => f.threadId));
+			if (due.length !== ids.length || ids.some((t) => !still.has(t))) throw new ExpiryChanged();
+		} else if (!plan && srcMailbox.kind === "archive") {
+			await closeFollowUps(tx, { reason: "moved", identityId: srcMailbox.identityId, threadIds: ids });
+		}
+
 		// ss2i (OI 10286) : copie deja presente a l'arrivee (meme Message-ID : envoi a soi-meme,
 		// copie des Envoyes deja rangee la) : l'index unique (mailbox_id, message_id) faisait
 		// echouer tout le job. La ligne source est supprimee en base, la copie d'arrivee la
@@ -430,6 +474,45 @@ export const moveMail = async (
 			await refreshThreadIn(tx, t, destMailboxRow.id);
 		}
 		await setArrivalExpiry(tx, [...clash], destMailboxRow.id, exp);
+		// ss2i (archive-apres-envoi) : fil relance revenu dans l'Inbox. Reponses relues ici, apres les lignes
+		// de fil (une reponse validee pendant la transaction est dans le fil) : relance close avec son motif,
+		// le fil revient sans mention ni non-lu. Les autres : relance fired, dernier message du fil non lu,
+		// puis, en dernier (le trigger efface la mention si le fil grossit ou change de dossier), la ligne
+		// Inbox remonte en tete de liste (unsnoozed_at) avec la mention (no_reply_since = envoi relance).
+		if (followUp) {
+			const answered = await answeredFollowUps(tx, { ids: due.map((f) => f.id) });
+			for (const reason of ["replied", "resent"] as const) {
+				const rs = answered.filter((a) => a.reason === reason).map((a) => a.id);
+				if (rs.length) await closeFollowUps(tx, { reason, ids: rs });
+			}
+			const done = new Set(answered.map((a) => a.id));
+			const fire = due.filter((f) => !done.has(f.id));
+			if (fire.length) {
+				const fireIds = `{${fire.map((f) => f.id).join(",")}}`;
+				await tx.execute(sql`
+					update thread_followups set state = 'fired', closed_at = now(), updated_at = now()
+					where id = any(${fireIds}::uuid[]) and state = 'pending'
+				`);
+				for (const f of fire) {
+					const [last] = await tx
+						.select({ id: messages.id })
+						.from(messages)
+						.where(and(eq(messages.threadId, f.threadId), eq(messages.mailboxId, destMailboxRow.id)))
+						.orderBy(desc(sql`coalesce(${messages.date}, ${messages.createdAt})`), desc(messages.id))
+						.limit(1);
+					if (!last) continue;
+					await tx.update(messages).set({ seen: false, updatedAt: new Date() }).where(eq(messages.id, last.id));
+					await refreshThreadIn(tx, f.threadId, destMailboxRow.id);
+					fired.set(f.threadId, { followUpId: f.id, messageId: last.id });
+				}
+				await tx.execute(sql`
+					update mailbox_threads mt
+					set unsnoozed_at = now(), no_reply_since = f.sent_at, updated_at = now()
+					from thread_followups f
+					where f.id = any(${fireIds}::uuid[]) and mt.thread_id = f.thread_id and mt.mailbox_id = ${destMailboxRow.id}::uuid
+				`);
+			}
+		}
 		// ss2i (archive-apres-envoi) : un message du fil valide dans l'Inbox apres la photo de l'update des
 		// messages (READ COMMITTED : deux instructions, deux photos) resterait dans l'Inbox sans ligne de
 		// liste, la ligne partie en Archive : une reponse invisible. Tout est annule et le job recommence,
@@ -460,11 +543,17 @@ export const moveMail = async (
 				console.info(`[mail:move] nettoyage ${rule.ruleId} : collision avec un autre job (${code}), rejoue`);
 				return true;
 			}
+			// ss2i (archive-apres-envoi) : fil relance dont la ligne Inbox a ete creee (reponse ingeree) entre la
+			// lecture des collisions et le changement de dossier : rejoue, son debut ecarte ce fil.
+			if (followUp && (code === "23505" || code === "40P01")) {
+				console.info(`[mail:move] retour de fil relance : collision avec une ingestion ou un autre job (${code}), rejoue`);
+				return true;
+			}
 			throw err;
 		},
 	);
 	if (expiryChanged) {
-		if (expiryRetry >= 3) throw new Error(`[mail:move] ${rule ? "regle ou fils de nettoyage changes" : sentArchive ? "fil change (archivage apres envoi)" : data.expiry ? "echeances changees" : "fil deplace par un autre job"} pendant le job (${fromMailboxId}) : rien deplace, rejoue plus tard`);
+		if (expiryRetry >= 3) throw new Error(`[mail:move] ${rule ? "regle ou fils de nettoyage changes" : sentArchive ? "fil change (archivage apres envoi)" : followUp ? "relances changees (retour de fil relance)" : data.expiry ? "echeances changees" : "fil deplace par un autre job"} pendant le job (${fromMailboxId}) : rien deplace, rejoue plus tard`);
 		return moveMail(data, imapInstances, expiryRetry + 1);
 	}
 
@@ -490,9 +579,28 @@ export const moveMail = async (
 			srcExpiry,
 			expiry: !!data.expiry,
 			cleanup: !!rule,
+			followUps: new Map([...fired].map(([t, f]) => [t, f.followUpId])),
 		};
 		let reverted = 0;
 		for (const g of byPath.values()) reverted += await moveGroupOnImap(client, g, ctx);
+		// ss2i (archive-apres-envoi) : fil relance arrive dans l'INBOX du serveur (pas remis dans la source) :
+		// son dernier message y est aussi marque non lu (mail:set-flags), sinon la prochaine synchronisation
+		// des drapeaux le repasserait lu. Une mise en file en echec est journalisee : le fil est revenu.
+		for (const [t] of ctx.followUps) {
+			const f = fired.get(t)!;
+			try {
+				const enqueue =
+					moveMailTestHooks.enqueue ??
+					(async (name: string, d: any, opts: any) => (await (await import("../get-redis")).getRedis()).smtpQueue.add(name, d, opts));
+				await enqueue(
+					"mail:set-flags",
+					{ threadId: t, mailboxId: destMailboxRow.id, op: "unread", messageIds: [f.messageId] },
+					{ attempts: 3, backoff: { type: "exponential", delay: 1500 }, removeOnComplete: true, removeOnFail: false },
+				);
+			} catch (err) {
+				console.error(`[mail:move] fil relance ${t} revenu dans ${destPath}, non-lu IMAP non mis en file`, err);
+			}
+		}
 		if (reverted) {
 			// Le job echoue (donc rejoue par BullMQ) : les messages remis dans la source repartiront.
 			throw new Error(
@@ -560,6 +668,9 @@ type MoveCtx = {
 	expiry: boolean;
 	// ss2i (nettoyage-auto-recherche) : job d'une regle de nettoyage (garde \Flagged comme expiry).
 	cleanup: boolean;
+	// ss2i (archive-apres-envoi) : fil relance revenu -> id de sa relance fired ; revertToSource la remet
+	// pending et retire le fil (rien a marquer non lu sur le serveur).
+	followUps: Map<string, string>;
 };
 
 /**
@@ -932,7 +1043,21 @@ async function revertToSource(
 ): Promise<number> {
 	if (!items.length) return 0;
 	let n = 0;
+	// ss2i (archive-apres-envoi) : fil relance remis (en tout ou partie) dans l'Archive : sa relance repasse
+	// pending pour le job rejoue, en premier (ordre de verrous : relances, messages, fils), sauf si une
+	// nouvelle relance du fil a ete armee depuis (index unique des relances pending).
+	const rearm = [...new Set(items.map((it) => ctx.threadOf.get(it.id)))].filter((t): t is string => !!t && ctx.followUps.has(t));
 	await db.transaction(async (tx) => {
+		if (rearm.length) {
+			await tx.execute(sql`
+				update thread_followups f set state = 'pending', closed_at = null, updated_at = now()
+				where f.id = any(${`{${rearm.map((t) => ctx.followUps.get(t)).join(",")}}`}::uuid[]) and f.state = 'fired'
+				and not exists (
+					select 1 from thread_followups o
+					where o.identity_id = f.identity_id and o.thread_id = f.thread_id and o.state = 'pending'
+				)
+			`);
+		}
 		for (const part of chunks(items, 1000)) {
 			const res = await tx.execute(sql`
 				update messages
@@ -970,6 +1095,7 @@ async function revertToSource(
 				.where(and(inArray(mailboxThreads.threadId, starred), eq(mailboxThreads.mailboxId, ctx.src.id)));
 		}
 	});
+	for (const t of rearm) ctx.followUps.delete(t);
 	return n;
 }
 

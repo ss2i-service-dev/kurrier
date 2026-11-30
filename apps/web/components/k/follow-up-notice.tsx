@@ -5,12 +5,13 @@
 // attente, puis toast et rafraichissement du fil ; echec : le message reste a l'ecran et en toast.
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader, TextInput } from "@mantine/core";
-import { BellRing, MailQuestion } from "lucide-react";
+import { Badge, Loader, TextInput, Tooltip } from "@mantine/core";
+import { BellRing, Check, MailQuestion } from "lucide-react";
 import { toast } from "sonner";
 import { useK, useNouvelle } from "@/components/k/ui-context";
 import { cancelFollowUp, rescheduleFollowUp } from "@/lib/actions/follow-up";
 import { followUpDayLabel } from "@common/follow-up";
+import { FOLLOW_UP_FORCED_REASON, FOLLOW_UP_LEARNED_PREFIX } from "@common/follow-up-learn";
 import { followUpPresets } from "@/lib/follow-up-presets";
 
 export default function KFollowUpNotice({
@@ -86,7 +87,14 @@ export default function KFollowUpNotice({
 	const button = `k-focus inline-flex h-7 items-center gap-1.5 px-2.5 text-[12.5px] font-medium disabled:opacity-50 ${
 		nouvelle ? "rounded-k-sm text-k-accent hover:bg-k-accent-soft" : "rounded text-primary hover:bg-muted"
 	}`;
-	const soft = nouvelle ? "text-k-ink-3" : "text-muted-foreground";
+	// Infobulle de la pastille : d'ou vient la relance (choix de l'utilisateur, regle apprise ou regle integree).
+	const reason = shown?.reason ?? "";
+	const tip =
+		reason === FOLLOW_UP_FORCED_REASON
+			? k("As you asked when sending.", "À votre demande, à l'envoi.")
+			: reason.startsWith(FOLLOW_UP_LEARNED_PREFIX)
+				? k(`Learned rule: ${reason.slice(FOLLOW_UP_LEARNED_PREFIX.length)}`, `Règle apprise : ${reason.slice(FOLLOW_UP_LEARNED_PREFIX.length)}`)
+				: k(`Request detected: ${reason}`, `Demande détectée : ${reason}`);
 
 	return (
 		<div
@@ -99,16 +107,16 @@ export default function KFollowUpNotice({
 				<>
 					<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
 						<BellRing className={`h-4 w-4 shrink-0 ${nouvelle ? "text-k-accent" : "text-blue-600 dark:text-blue-400"}`} />
+						{/* Meme signal que le bouton « Reponse attendue ? » de l'editeur (vert, coche), avec sa raison. */}
+						<Tooltip label={tip} multiline w={280} withArrow fz="xs">
+							<Badge variant="light" color="green" tabIndex={0} leftSection={<Check size={12} />}>
+								{k("Reply expected", "Réponse attendue")}
+							</Badge>
+						</Tooltip>
 						<span className="min-w-0 flex-1">
 							{k(
 								`Follow-up on ${followUpDayLabel(shown.dueAt)} at 07:00 if nobody replies.`,
 								`Relance le ${followUpDayLabel(shown.dueAt)} à 07:00 si personne ne répond.`,
-							)}
-							{shown.reason && (
-								<span className={`mt-0.5 block text-[12px] ${soft}`}>
-									{k("Expected: ", "Attendu : ")}
-									{shown.reason}
-								</span>
 							)}
 							{error && <span className={`mt-0.5 block ${nouvelle ? "text-k-danger" : "text-destructive"}`}>{error}</span>}
 						</span>

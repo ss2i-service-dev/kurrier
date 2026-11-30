@@ -68,10 +68,9 @@ test("composant : libelles, actions, rafraichissement, etat visible, jamais AM/P
 		"Relance déplacée au",
 		"Relance annulée.",
 		"Pas de réponse depuis le",
-		"Attendu : ",
 	])
 		assert.ok(s.includes(t), t);
-	for (const t of ["Follow-up on", "Change the date", "Cancel the follow-up", "Follow-up cancelled.", "No reply since", "Expected: "])
+	for (const t of ["Follow-up on", "Change the date", "Cancel the follow-up", "Follow-up cancelled.", "No reply since"])
 		assert.ok(s.includes(t), t);
 	assert.ok(s.includes("rescheduleFollowUp"));
 	assert.ok(s.includes("cancelFollowUp"));
@@ -82,6 +81,20 @@ test("composant : libelles, actions, rafraichissement, etat visible, jamais AM/P
 	assert.ok(s.includes("toast.error"));
 	assert.ok(s.includes("<Loader"));
 	assert.ok(!/\b[AP]M\b/.test(s.replace(/"[^"]*"/g, "")), "jamais d'heure AM/PM");
+});
+
+// MT42 : la pastille « Reponse attendue » remplace la ligne « Attendu : ... » de MT26.
+test("pastille : constantes, libelles, trois infobulles, meme teinte et icone que le bouton", () => {
+	const s = code("components/k/follow-up-notice.tsx");
+	assert.ok(s.includes("FOLLOW_UP_FORCED_REASON"));
+	assert.ok(s.includes("FOLLOW_UP_LEARNED_PREFIX"));
+	assert.match(s, /from "@common\/follow-up-learn"/);
+	for (const t of ["Réponse attendue", "À votre demande, à l'envoi.", "Règle apprise : ", "Demande détectée : "]) assert.ok(s.includes(t), t);
+	for (const t of ["Reply expected", "As you asked when sending.", "Learned rule: ", "Request detected: "]) assert.ok(s.includes(t), t);
+	assert.ok(s.includes('color="green"'), "meme teinte que le bouton de l'editeur");
+	assert.ok(s.includes("<Check "), "meme icone que le bouton de l'editeur");
+	assert.ok(!s.includes("Attendu : ") && !s.includes("Expected: "), "la ligne de MT26 est remplacee");
+	assert.ok(!/<Badge[^>]*onClick/.test(s), "pastille non cliquable");
 });
 
 test("les trois pages lisent la relance et rendent le bandeau", () => {

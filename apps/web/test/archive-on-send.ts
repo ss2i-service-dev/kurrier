@@ -66,6 +66,30 @@ test("controle d'appartenance : workspaceMembers, utilisateur connecte", () => {
 	assert.match(s, /eq\(workspaceMembers\.userId,\s*user\.id\)/);
 });
 
+// MT8 : interrupteur des reglages (composant + page).
+const COMPONENT = "components/mailbox/settings/settings-compose-style.tsx";
+const PAGE = "app/[locale]/w/[wPublicId]/dashboard/(unified)/(mail)/mail/[identityPublicId]/settings/page.tsx";
+
+test("reglages : le composant importe setArchiveOnSendEnabled, porte le libelle francais et un second Switch", () => {
+	const s = src(COMPONENT);
+	assert.match(s, /import \{ setArchiveOnSendEnabled \} from "@\/lib\/actions\/archive-on-send";/);
+	assert.match(s, /archiveOnSend\??: boolean/, "prop archiveOnSend");
+	assert.ok(s.includes("Archiver le fil après l'envoi d'une réponse"), "libelle francais");
+	assert.ok(s.includes("Archive the conversation after sending a reply"), "libelle anglais");
+	assert.ok(s.includes("Archivage après envoi activé."), "toast active");
+	assert.ok(s.includes("Archivage après envoi désactivé."), "toast desactive");
+	assert.equal((s.match(/<Switch\b/g) ?? []).length, 2, "deux Switch");
+	assert.match(s, /className="mt-5"[\s\S]{0,40}label=\{k\(\s*"Archive the conversation/, "second Switch en mt-5");
+	assert.match(s, /await setArchiveOnSendEnabled\(next\)/);
+});
+
+test("reglages : la page lit archiveOnSendEnabled() et le passe au composant", () => {
+	const s = src(PAGE);
+	assert.match(s, /import \{ archiveOnSendEnabled \} from "@\/lib\/actions\/archive-on-send";/);
+	assert.match(s, /await archiveOnSendEnabled\(\)/);
+	assert.match(s, /archiveOnSend=\{archiveOnSend\}/);
+});
+
 if (failed) {
 	console.error(`${failed} echec(s)`);
 	process.exit(1);

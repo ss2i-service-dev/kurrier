@@ -9,6 +9,7 @@ import { threadOrder } from "@/lib/actions/thread-order";
 import { listUnderThread } from "@/lib/actions/list-under-thread";
 import { rfcStyleEnabled } from "@/lib/actions/rfc-style";
 import { undoSendSeconds } from "@/lib/actions/undo-send";
+import { archiveOnSendEnabled } from "@/lib/actions/archive-on-send";
 import SettingsInterface from "@/components/mailbox/settings/settings-interface";
 import { interfaceMode, isNouvelleInterface } from "@/lib/actions/interface-pref";
 import { FormState, handleAction } from "@schema";
@@ -33,6 +34,8 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
     const rfcStyle = await rfcStyleEnabled();
     // ss2i : delai d'annulation de l'envoi (par utilisateur).
     const undoSeconds = await undoSendSeconds();
+    // ss2i : archivage du fil apres l'envoi d'une reponse (par utilisateur, cote serveur).
+    const archiveOnSend = await archiveOnSendEnabled();
     // ss2i : interface classique ou nouvelle (par utilisateur).
     const uiMode = await interfaceMode();
     const rls = await rlsClient();
@@ -89,7 +92,7 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
         <SettingsGeneral updateName={updateName} identity={identity} />
         <SettingsSignature updateSignature={updateSignature} identity={identity} />
         <SettingsUnreadPanel enabled={unreadPanelOn} listPreview={listPreview} threadOrder={conversationOrder} listUnderThread={listUnder} />
-        <SettingsComposeStyle enabled={rfcStyle} undoSeconds={undoSeconds} />
+        <SettingsComposeStyle enabled={rfcStyle} undoSeconds={undoSeconds} archiveOnSend={archiveOnSend} />
         <SettingsInterface mode={uiMode} />
     </>
 }

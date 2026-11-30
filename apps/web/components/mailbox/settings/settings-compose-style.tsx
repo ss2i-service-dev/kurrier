@@ -5,14 +5,25 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import SectionCard from "@/components/mailbox/settings/settings-section-card";
 import { setRfcStyleEnabled } from "@/lib/actions/rfc-style";
+import { setArchiveOnSendEnabled } from "@/lib/actions/archive-on-send";
 import { setUndoSendSeconds } from "@/lib/actions/undo-send";
 import { useK } from "@/components/k/ui-context";
 
 // ss2i : interrupteur du style RFC a l'envoi (option par utilisateur, memorisee cote
 // serveur, lue par le worker a l'assemblage du message).
-function SettingsComposeStyle({ enabled: initial, undoSeconds: initialUndo = 30 }: { enabled: boolean; undoSeconds?: number }) {
+function SettingsComposeStyle({
+	enabled: initial,
+	undoSeconds: initialUndo = 30,
+	archiveOnSend: initialArchive = true,
+}: {
+	enabled: boolean;
+	undoSeconds?: number;
+	archiveOnSend?: boolean;
+}) {
 	const [undoSeconds, setUndo] = useState(initialUndo);
 	const [enabled, setEnabled] = useState(initial);
+	const [archiveOnSend, setArchiveOnSend] = useState(initialArchive);
+	const [archivePending, startArchiveTransition] = useTransition();
 	const [pending, startTransition] = useTransition();
 	const router = useRouter();
 	const k = useK();
@@ -30,6 +41,25 @@ function SettingsComposeStyle({ enabled: initial, undoSeconds: initialUndo = 30 
 				next
 					? k("RFC composing style enabled.", "Style de rédaction RFC activé.")
 					: k("RFC composing style disabled.", "Style de rédaction RFC désactivé."),
+			);
+			router.refresh();
+		});
+	};
+
+	// ss2i : archivage du fil apres l'envoi d'une reponse (lu par le worker apres un envoi accepte).
+	const onArchiveChange = (next: boolean) => {
+		setArchiveOnSend(next);
+		startArchiveTransition(async () => {
+			const r = await setArchiveOnSendEnabled(next);
+			if (r?.success === false) {
+				setArchiveOnSend(!next);
+				toast.error(r.error ?? k("Could not save the preference", "Impossible d'enregistrer la préférence"));
+				return;
+			}
+			toast.success(
+				next
+					? k("Archiving after sending enabled.", "Archivage après envoi activé.")
+					: k("Archiving after sending disabled.", "Archivage après envoi désactivé."),
 			);
 			router.refresh();
 		});
@@ -72,6 +102,17 @@ function SettingsComposeStyle({ enabled: initial, undoSeconds: initialUndo = 30 
 				checked={enabled}
 				disabled={pending}
 				onChange={(e) => onChange(e.currentTarget.checked)}
+			/>
+			<Switch
+				className="mt-5"
+				label={k("Archive the conversation after sending a reply", "Archiver le fil après l'envoi d'une réponse")}
+				description={k(
+					"When you reply or forward, the conversation leaves the inbox for the archive once the message is sent. A new reply brings it back. A conversation holding an unread message, or a reply received in the meantime, stays in the inbox.",
+					"Quand vous répondez ou transférez, le fil quitte la boîte de réception pour l'archive une fois le message parti. Une nouvelle réponse le fait revenir. Un fil qui contient un message non lu, ou une réponse arrivée entre-temps, reste dans la boîte de réception.",
+				)}
+				checked={archiveOnSend}
+				disabled={archivePending}
+				onChange={(e) => onArchiveChange(e.currentTarget.checked)}
 			/>
 			<Select
 				className="mt-5"

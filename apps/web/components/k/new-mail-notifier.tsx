@@ -13,7 +13,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { followUpDayLabel } from "@common/follow-up";
 import { kInboxPulse } from "@/lib/actions/k-pulse";
-import { followUpToastDue } from "@/lib/follow-up-toast";
+import { explainNextFollowUpCase } from "@/lib/actions/follow-up-explain";
+import { followUpLearnToast, followUpToastDue } from "@/lib/follow-up-toast";
 import { pulseRefreshReason, type PulseSnapshot } from "@/lib/pulse-refresh";
 import { tabSectionOf, tabTitle } from "@/lib/tab-identity";
 
@@ -193,6 +194,8 @@ export default function KNewMailNotifier({ nouvelle }: { nouvelle: boolean }) {
 	const pendingRefresh = useRef(false);
 	// Relance sans reponse : cle de la derniere relance recente vue (undefined avant le premier pouls).
 	const followUpKey = useRef<string | null | undefined>(undefined);
+	// Explication d'un cas en cours dans cet onglet (relache en finally).
+	const explaining = useRef(false);
 	const nouvelleRef = useRef(nouvelle);
 	nouvelleRef.current = nouvelle;
 
@@ -248,6 +251,20 @@ export default function KNewMailNotifier({ nouvelle }: { nouvelle: boolean }) {
 					);
 				}
 				followUpKey.current = fu ? fu.key : null;
+				// Cas « Reponse attendue ? » en attente d'explication : un seul appel a la fois dans cet onglet,
+				// lance sans attendre pour ne jamais retarder le pouls (la prise cote serveur est unique).
+				if (res.followUpCaseTodo && !explaining.current) {
+					explaining.current = true;
+					explainNextFollowUpCase()
+						.then((o) => {
+							const msg = followUpLearnToast(o);
+							if (msg) toast(nouvelleRef.current ? msg.fr : msg.en, { position: "bottom-center" });
+						})
+						.catch(() => {})
+						.finally(() => {
+							explaining.current = false;
+						});
+				}
 			}
 			timer = setTimeout(tick, POLL_MS);
 		};

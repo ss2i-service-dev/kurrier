@@ -16,7 +16,11 @@
 //    ix_thread_followups_owner), pour le toast « relance posee » : la detection est asynchrone, rien n'est
 //    possible a l'envoi (lib/follow-up-toast.ts). Une date choisie par l'utilisateur n'est pas annoncee. Lecture
 //    separee : une erreur ici ne coupe pas le reste du pouls.
+//  - followUpCaseTodo : un cas « reponse attendue ? » attend son explication (follow_up_cases.llm_state = 'todo', cle
+//    ANTHROPIC_API_KEY presente) ; le premier onglet ouvert appelle explainNextFollowUpCase, hors du pouls. Lecture
+//    separee : `false` en cas d'erreur.
 import { sql } from "drizzle-orm";
+import { getServerEnv } from "@schema";
 import { rlsClient } from "@/lib/actions/clients";
 
 export async function kInboxPulse(): Promise<{
@@ -24,6 +28,7 @@ export async function kInboxPulse(): Promise<{
 	latest: string | null;
 	threads: number;
 	followUp: { key: string; dueAt: string; subject: string | null } | null;
+	followUpCaseTodo: boolean;
 } | null> {
 	try {
 		const rls = await rlsClient();
@@ -47,9 +52,30 @@ export async function kInboxPulse(): Promise<{
 		);
 		const row = (res?.rows ?? res ?? [])[0] ?? {};
 		const latest = row.latest ? new Date(row.latest).toISOString() : null;
-		return { unread: Number(row.unread ?? 0), latest, threads: Number(row.threads ?? 0), followUp: await recentFollowUp(rls) };
+		return {
+			unread: Number(row.unread ?? 0),
+			latest,
+			threads: Number(row.threads ?? 0),
+			followUp: await recentFollowUp(rls),
+			followUpCaseTodo: await caseTodo(rls),
+		};
 	} catch {
 		return null;
+	}
+}
+
+// Un cas de l'utilisateur (RLS : owner_id) attend son explication et la cle du service d'analyse existe ; la cle
+// absente evite de signaler un cas que rien ne traitera.
+async function caseTodo(rls: Awaited<ReturnType<typeof rlsClient>>) {
+	try {
+		if (!getServerEnv().ANTHROPIC_API_KEY?.trim()) return false;
+		const res: any = await rls((tx) =>
+			tx.execute(sql`select exists (select 1 from follow_up_cases where llm_state = 'todo') as todo`),
+		);
+		const r = (res?.rows ?? res ?? [])[0];
+		return r?.todo === true || r?.todo === "t";
+	} catch {
+		return false;
 	}
 }
 

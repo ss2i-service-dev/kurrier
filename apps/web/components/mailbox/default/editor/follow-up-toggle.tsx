@@ -49,6 +49,18 @@ export default function FollowUpToggle({
 	const [force, setForce] = useState<FollowUpForce | null>(initialForce);
 	const [verdict, setVerdict] = useState<FollowUpVerdict>(NO_REPLY);
 	const judged = useRef(false);
+	const field = useRef<HTMLInputElement>(null);
+	const mounted = useRef(false);
+
+	// Un clic change le champ cache sans frappe : le meme evenement input qu'une frappe remonte au conteneur de
+	// l'editeur (onInput), qui relit alors le formulaire et enregistre le brouillon. Rien au premier rendu.
+	useEffect(() => {
+		if (!mounted.current) {
+			mounted.current = true;
+			return;
+		}
+		field.current?.dispatchEvent(new Event("input", { bubbles: true }));
+	}, [force]);
 
 	useEffect(() => {
 		let live = true;
@@ -91,7 +103,7 @@ export default function FollowUpToggle({
 
 	return (
 		<>
-			<input type="hidden" name="followUpForce" value={force ?? ""} readOnly />
+			<input ref={field} type="hidden" name="followUpForce" value={force ?? ""} readOnly />
 			{config ? (
 				<Tooltip label={t(view.tip.en, view.tip.fr)} multiline w={280} withArrow fz="xs">
 					<Button

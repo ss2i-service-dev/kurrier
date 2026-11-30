@@ -113,6 +113,17 @@ test("composant : champ cache, type button, libelles, detection avec les regles 
 	assert.ok(s.includes("initialForce"));
 });
 
+test("composant : un changement de force declenche le meme evenement input qu'une frappe", () => {
+	const s = code("components/mailbox/default/editor/follow-up-toggle.tsx");
+	assert.match(s, /<input[^>]*ref=\{field\}[^>]*name="followUpForce"|<input[^>]*name="followUpForce"[^>]*ref=\{field\}/, "champ cache referencee");
+	assert.match(s, /dispatchEvent\(new Event\("input", \{ bubbles: true \}\)\)/, "input bubbling sur le champ cache");
+	assert.match(s, /\}, \[force\]\);/, "declenche par le changement de force");
+	assert.match(s, /mounted\.current/, "pas d'evenement au premier rendu");
+	// L'editeur ecoute onInput sur le conteneur : l'evenement du champ cache y remonte.
+	const e = code("components/mailbox/default/editor/email-editor.tsx");
+	assert.match(e, /onInput=\{\(\) => backupNow\(\)\}/);
+});
+
 test("editor-footer rend FollowUpToggle, rich-text-editor passe bodyText", () => {
 	const f = code("components/mailbox/default/editor/editor-footer.tsx");
 	assert.match(f, /<FollowUpToggle[\s\S]*?\/>/);

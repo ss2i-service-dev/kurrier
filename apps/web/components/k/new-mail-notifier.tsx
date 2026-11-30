@@ -10,7 +10,10 @@
 // (clic, touche) : le contexte audio est debloque a ce moment-la.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { followUpDayLabel } from "@common/follow-up";
 import { kInboxPulse } from "@/lib/actions/k-pulse";
+import { followUpToastDue } from "@/lib/follow-up-toast";
 import { pulseRefreshReason, type PulseSnapshot } from "@/lib/pulse-refresh";
 import { tabSectionOf, tabTitle } from "@/lib/tab-identity";
 
@@ -188,6 +191,10 @@ export default function KNewMailNotifier({ nouvelle }: { nouvelle: boolean }) {
 	badgeRef.current = nouvelle;
 	const last = useRef<PulseSnapshot | undefined>(undefined);
 	const pendingRefresh = useRef(false);
+	// Relance sans reponse : cle de la derniere relance recente vue (undefined avant le premier pouls).
+	const followUpKey = useRef<string | null | undefined>(undefined);
+	const nouvelleRef = useRef(nouvelle);
+	nouvelleRef.current = nouvelle;
 
 	useEffect(() => {
 		// Debloque l'audio a la premiere interaction (regle des navigateurs).
@@ -228,6 +235,19 @@ export default function KNewMailNotifier({ nouvelle }: { nouvelle: boolean }) {
 					if (document.visibilityState === "visible") router.refresh();
 					else pendingRefresh.current = true;
 				}
+				// Relance posee par la detection (asynchrone) : toast sans son, une fois par relance.
+				const fu = res.followUp ?? null;
+				if (fu && followUpToastDue(followUpKey.current, fu)) {
+					const day = followUpDayLabel(fu.dueAt);
+					const subject = fu.subject?.trim() || "";
+					toast(
+						nouvelleRef.current
+							? `Fil archivé, relance le ${day} si pas de réponse : ${subject}`
+							: `Conversation archived, follow-up on ${day} if nobody replies: ${subject}`,
+						{ position: "bottom-center" },
+					);
+				}
+				followUpKey.current = fu ? fu.key : null;
 			}
 			timer = setTimeout(tick, POLL_MS);
 		};

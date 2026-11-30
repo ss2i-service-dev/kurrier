@@ -11,11 +11,20 @@
 //    comme le compteur de la barre laterale ;
 //  - threads : nombre de fils de l'Inbox (index ix_mbth_mailbox_unread, prefixe mailbox_id), pour que la liste suive
 //    un fil range hors de l'Inbox par le worker (archivage apres envoi, regle, nettoyage, expiration) sans
-//    nouveau message (lib/pulse-refresh.ts).
+//    nouveau message (lib/pulse-refresh.ts) ;
+//  - followUp : relance sans reponse posee depuis moins de 2 minutes (thread_followups, index
+//    ix_thread_followups_owner), pour le toast « relance posee » : la detection est asynchrone, rien n'est
+//    possible a l'envoi (lib/follow-up-toast.ts). Une date choisie par l'utilisateur n'est pas annoncee. Lecture
+//    separee : une erreur ici ne coupe pas le reste du pouls.
 import { sql } from "drizzle-orm";
 import { rlsClient } from "@/lib/actions/clients";
 
-export async function kInboxPulse(): Promise<{ unread: number; latest: string | null; threads: number } | null> {
+export async function kInboxPulse(): Promise<{
+	unread: number;
+	latest: string | null;
+	threads: number;
+	followUp: { key: string; dueAt: string; subject: string | null } | null;
+} | null> {
 	try {
 		const rls = await rlsClient();
 		const res: any = await rls((tx) =>
@@ -38,7 +47,34 @@ export async function kInboxPulse(): Promise<{ unread: number; latest: string | 
 		);
 		const row = (res?.rows ?? res ?? [])[0] ?? {};
 		const latest = row.latest ? new Date(row.latest).toISOString() : null;
-		return { unread: Number(row.unread ?? 0), latest, threads: Number(row.threads ?? 0) };
+		return { unread: Number(row.unread ?? 0), latest, threads: Number(row.threads ?? 0), followUp: await recentFollowUp(rls) };
+	} catch {
+		return null;
+	}
+}
+
+// La relance `pending` la plus recente de l'utilisateur (RLS : owner_id), posee depuis moins de 2 minutes
+// par la detection ; la cle change a chaque nouvelle relance ou nouvel envoi dans le meme fil.
+async function recentFollowUp(rls: Awaited<ReturnType<typeof rlsClient>>) {
+	try {
+		const res: any = await rls((tx) =>
+			tx.execute(sql`
+				select f.id, f.sent_at, f.due_at,
+					(select mt.subject from mailbox_threads mt
+					  where mt.thread_id = f.thread_id and mt.identity_id = f.identity_id
+					  limit 1) as subject
+				from thread_followups f
+				where f.state = 'pending'
+				  and f.due_source <> 'user'
+				  and f.updated_at > now() - interval '2 minutes'
+				order by f.updated_at desc
+				limit 1
+			`),
+		);
+		const r = (res?.rows ?? res ?? [])[0];
+		if (!r) return null;
+		const sentAt = new Date(r.sent_at).toISOString();
+		return { key: `${r.id}|${sentAt}`, dueAt: new Date(r.due_at).toISOString(), subject: r.subject ?? null };
 	} catch {
 		return null;
 	}

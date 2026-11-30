@@ -26,4 +26,5 @@ export * from "./sent-archive";
 export * from "./follow-up";
 export * from "./follow-up-corpus";
 export * from "./follow-up-detect";
+export * from "./follow-up-judge";
 export * from "./follow-up-learn";

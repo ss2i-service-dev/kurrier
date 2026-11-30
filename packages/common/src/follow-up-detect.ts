@@ -3,7 +3,7 @@
 // signature, lignes « > » et URL retirees) et dit s'il attend une reponse, avec l'echeance qu'il cite. Rend le contrat
 // de MT14 (FollowUpVerdict) ; `reason` est la regle declenchee, vide si rien n'est attendu. En cas de doute : faux.
 import { parisDay, type FollowUpVerdict } from "./follow-up";
-import { followUpFold as fold } from "./follow-up-learn";
+import { FOLLOW_UP_LEARNED_PREFIX, followUpFold as fold, learnedRuleHit, type LearnedFollowUpRule } from "./follow-up-learn";
 
 // Debut de l'historique cite (apres pliage).
 const QUOTE_START = /^(?:-{2,}\s*(?:original message|forwarded message|message d'origine|message transfere|message transmis)|_{5,}\s*$|begin forwarded message)/;
@@ -68,16 +68,33 @@ const RULES: Rule[] = [
 // Libelles des regles integrees, donnes au LLM qui explique un cas manque (MT30 et suivantes).
 export const FOLLOW_UP_RULE_LABELS: string[] = RULES.map((r) => r.label);
 
-// Sortie de la regle : premiere phrase redigee qui declenche une regle, apres retrait des formules de courtoisie.
-function triggered(body: string): string | null {
-	const sentences = body
+// Phrases redigees jugees par les regles, integrees et apprises : formules de courtoisie retirees.
+function sentencesOf(body: string): string[] {
+	return body
 		.split(/(?<=[.!?])\s+|\n+/)
 		.map((s) => s.trim())
 		.filter((s) => s && !COURTESY.test(s));
+}
+
+// Premiere phrase qui touche une regle apprise, dans l'ordre des phrases (detectFollowUp et learnedFollowUpMatch
+// doivent nommer la meme regle).
+function learnedHit(sentences: string[], learned: readonly LearnedFollowUpRule[]): LearnedFollowUpRule | null {
+	if (!learned.length) return null;
+	for (const s of sentences) {
+		const hit = learnedRuleHit(s, learned);
+		if (hit) return hit;
+	}
+	return null;
+}
+
+// Sortie de la regle : premiere phrase redigee qui declenche une regle integree ; a defaut, une regle apprise.
+function triggered(body: string, learned: readonly LearnedFollowUpRule[]): string | null {
+	const sentences = sentencesOf(body);
 	for (const s of sentences) {
 		for (const r of RULES) if (r.re.test(s)) return r.label;
 	}
-	return null;
+	const hit = learnedHit(sentences, learned);
+	return hit ? FOLLOW_UP_LEARNED_PREFIX + hit.pattern : null;
 }
 
 // --- echeance citee dans le texte ------------------------------------------------------
@@ -152,9 +169,25 @@ function citedDueDate(body: string, sentAt: Date): string | null {
 
 // `text` : texte brut du message envoye (un HTML passe d'abord par htmlToText) ; `sentAt` : date de l'envoi, pour les
 // echeances relatives (« avant vendredi », « demain »). `dueDate` n'est cherchee que si une reponse est attendue.
-export function detectFollowUp(text: string, sentAt: Date = new Date()): FollowUpVerdict {
+// `opts.learned` : regles apprises du workspace, essayees seulement si aucune regle integree n'a touche (MT30).
+export function detectFollowUp(
+	text: string,
+	sentAt: Date = new Date(),
+	opts: { learned?: readonly LearnedFollowUpRule[] } = {},
+): FollowUpVerdict {
 	const body = followUpBody(text);
-	const reason = triggered(body);
+	const reason = triggered(body, opts.learned ?? []);
 	if (reason === null) return { expectsReply: false, dueDate: null, reason: "" };
 	return { expectsReply: true, dueDate: citedDueDate(body, sentAt), reason };
+}
+
+// Regle apprise qui touche le texte redige (memes phrases que detectFollowUp, regles integrees ignorees) ; texte coupe
+// a 20 000 caracteres. Sert au jugement d'un motif propose et a la desactivation d'une regle sur un faux positif.
+export function learnedFollowUpMatch(text: string, rules: readonly LearnedFollowUpRule[]): LearnedFollowUpRule | null {
+	return learnedHit(sentencesOf(followUpBody(text).slice(0, 20000)), rules);
+}
+
+// Echeance citee dans le texte redige, sans condition de demande (relance forcee par l'utilisateur).
+export function followUpCitedDueDate(text: string, sentAt: Date): string | null {
+	return citedDueDate(followUpBody(text), sentAt);
 }

@@ -1,4 +1,5 @@
-import { db, mailboxes, mailboxThreads, messages } from "@db";
+import { db, mailboxThreads, messages } from "@db";
+import { enqueueArchiveMove } from "../archive-enqueue";
 import { getServerEnv } from "@schema";
 import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
@@ -708,32 +709,18 @@ async function moveThreads(
 			jobOpts = { ...jobOpts, jobId: `move:${g.threadIds[0]}+${g.threadIds.length - 1}:${src.id}->${dest.id}` };
 			results.push({ from: src.slug, to: dest.slug, threads: g.threadIds.length });
 		} else if (op === "archive") {
-			if (expiresAt) data.expiresAt = expiresAt.toISOString();
-			// Comme archiveThread (web) : le dossier Archive n'existe pas toujours, on le
-			// cree d'abord, cote IMAP quand la boite est synchronisee.
-			const boxes = await listMailboxes(ctx.userId, src.identityId);
-			if (!boxes.some((b) => b.kind === "archive")) {
-				if (g.imapSynced) {
-					const job = await smtpQueue.add(
-						"mailbox:add-new",
-						{ name: "Archive", parentId: null, identityId: src.identityId, ownerId: src.ownerId, kind: "archive", slug: "archive" },
-						{ attempts: 1, removeOnComplete: true, removeOnFail: true },
-					);
-					await job.waitUntilFinished(smtpEvents);
-				} else {
-					await db.insert(mailboxes).values({
-						ownerId: src.ownerId,
-						workspaceId: src.workspaceId,
-						identityId: src.identityId,
-						parentId: null,
-						kind: "archive",
-						name: "Archive",
-						slug: "archive",
-						isDefault: false,
-						metaData: {},
-					});
-				}
-			}
+			// Dossier Archive cree s'il manque, puis job mail:move : helper commun avec
+			// l'archivage apres envoi (lib/archive-enqueue.ts).
+			const queued = await enqueueArchiveMove({
+				src,
+				threadIds: g.threadIds,
+				imapSynced: g.imapSynced,
+				queues: { smtpQueue, smtpEvents },
+				create: true,
+				expiresAt: expiresAt ? expiresAt.toISOString() : null,
+				jobOpts,
+			});
+			if (queued === "no-archive") throw new McpToolError("The Archive folder could not be created");
 			results.push({
 				from: src.slug,
 				to: "archive",
@@ -743,7 +730,7 @@ async function moveThreads(
 		} else {
 			results.push({ from: src.slug, to: "trash", threads: g.threadIds.length });
 		}
-		await smtpQueue.add("mail:move", data, jobOpts);
+		if (op !== "archive") await smtpQueue.add("mail:move", data, jobOpts);
 		await refreshSearch(g.threadIds);
 		const done = await waitForThreadsToLeave(g.threadIds, src.id);
 		results[results.length - 1].status = done ? "moved" : "queued (still processing)";

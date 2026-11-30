@@ -3,7 +3,7 @@
 // lecture des sources, aucune base, aucun reseau. Depuis la racine :
 //   node_modules/.bin/tsx apps/web/test/follow-up-force.ts
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseFollowUpForce } from "../../../packages/common/src/follow-up-learn";
 import { backupToDraftRow } from "../lib/draft-resume";
@@ -65,8 +65,10 @@ test("packages/common drafts.ts : meta, entree et relecture du formulaire", () =
 });
 
 test("le worker n'expose pas followUpForce au MCP (draft-service.ts inchange)", () => {
-	const s = code(join(WEB, "..", "worker", "lib", "drafts", "draft-service.ts"));
-	assert.ok(!s.includes("followUpForce"));
+	// Le worker, quand il est la : l'image web (Dockerfile.web) ne copie que packages et apps/web.
+	const f = join(WEB, "..", "worker", "lib", "drafts", "draft-service.ts");
+	if (!existsSync(f)) return;
+	assert.ok(!code(f).includes("followUpForce"));
 });
 
 test("reprise d'une copie locale : l'etat force revient dans le brouillon, absent il reste celui du serveur", () => {

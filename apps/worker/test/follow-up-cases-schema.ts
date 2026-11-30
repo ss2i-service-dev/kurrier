@@ -25,9 +25,11 @@ const rows = (res: any): any[] => (Array.isArray(res) ? res : (res?.rows ?? []))
 	await db.execute(sql.raw(migration));
 
 	console.log("# unicite et contraintes");
+	// ledger_id est unique dans toute la table : un suffixe par passage, la base de test survit aux rejeux.
+	const run = Date.now().toString(36);
 	const add = (over: Record<string, string | null> = {}) => sql`
 		insert into follow_up_cases (workspace_id, owner_id, ledger_id, kind, excerpt, llm_state, rule_pattern, rule_state)
-		values (${a.workspace.id}, ${a.user.id}, ${over.ledger ?? "<l1@test.invalid>"}, ${over.kind ?? "missed"}, 'tu me dis quand', ${over.llm ?? "todo"}, ${over.pattern ?? null}, ${over.rule ?? "none"})
+		values (${a.workspace.id}, ${a.user.id}, ${(over.ledger ?? "<l1@test.invalid>").replace("@", `-${run}@`)},${over.kind ?? "missed"}, 'tu me dis quand', ${over.llm ?? "todo"}, ${over.pattern ?? null}, ${over.rule ?? "none"})
 		returning id`;
 	const refused = async (q: ReturnType<typeof add>) => {
 		try {

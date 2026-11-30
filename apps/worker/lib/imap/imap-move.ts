@@ -178,6 +178,10 @@ export const moveMail = async (
 	}
 
 	if (!destMailboxRow) {
+		// Archivage apres envoi : l'etape d'envoi n'attend pas la creation du dossier Archive (mailbox:add-new
+		// poste juste avant), le job part parfois trop tot : echouer pour que BullMQ le rejoue, le fil reste
+		// en Inbox en attendant.
+		if (sentArchive) throw new Error(`[mail:move] dossier Archive pas encore la (identity=${srcMailbox.identityId}) : rien deplace, rejoue plus tard`);
 		console.warn(
 			`[mail:move] No destination for op=${op} identity=${srcMailbox.identityId}`,
 		);

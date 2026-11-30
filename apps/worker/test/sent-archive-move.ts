@@ -282,6 +282,26 @@ async function main() {
 		assert((await archived(t.threadId, 2)) && rows.length === 1, `une ligne Archive, aucune ligne ni message en Inbox ${await describe(t.threadId)}`);
 	}
 
+	// F1, defaut 5 : le job apres envoi part avant que le dossier Archive soit cree (creation postee sans
+	// attente par l'etape d'envoi) : il echoue pour que BullMQ le rejoue, le fil reste en Inbox ; une fois le
+	// dossier la, le rejeu le range.
+	console.log("# dossier Archive pas encore cree : le job echoue sans rien deplacer, le rejeu range le fil");
+	{
+		const g = await createUserFixture("sent-archive-move-noarchive");
+		const t = await msgIn(g, g.inbox.id, { from: CLIENT, seen: true, date: BEFORE });
+		await msgIn(g, g.inbox.id, { from: g.email, seen: true, date: ACCEPTED, thread: t.threadId });
+		const err = await run(moveMail(job([t.threadId], g.inbox.id), new Map()));
+		const boxes = await boxesOf(t.threadId);
+		assert(!!err && boxes.length === 2 && boxes.every((b) => b === g.inbox.id) && !!(await rowOf(t.threadId, g.inbox.id)), `sans dossier Archive : job en echec, fil en Inbox (${err})`);
+		const [made] = await db
+			.insert(mailboxes)
+			.values({ ownerId: g.user.id, workspaceId: g.workspace.id, identityId: g.identity.id, kind: "archive", name: "Archive", slug: "archive", isDefault: true, metaData: {} })
+			.returning();
+		await moveMail(job([t.threadId], g.inbox.id), new Map());
+		const after = await boxesOf(t.threadId);
+		assert(after.length === 2 && after.every((b) => b === made.id) && !(await rowOf(t.threadId, g.inbox.id)), "dossier cree : le rejeu range le fil");
+	}
+
 	// F1, defaut 2 : sa propre copie arrivee en Inbox avant le move, adressee a l'identite de cette Inbox
 	// (envoi a soi-meme, ou soi-meme en Cc) : le fil reste, comme la garde B le fait pour une copie qui
 	// arrive apres.

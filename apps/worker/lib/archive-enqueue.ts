@@ -35,11 +35,13 @@ const hasArchive = async (identityId: string) => {
 };
 
 // Comme archiveThread (web) : le dossier Archive n'existe pas toujours, on le cree d'abord, cote
-// IMAP quand la boite est synchronisee. Rend true si le dossier existe a la fin.
+// IMAP quand la boite est synchronisee. Rend true si le dossier existe a la fin ; "pending" quand
+// wait est false et que la creation IMAP vient d'etre postee sans attendre (l'etape d'envoi ne bloque
+// pas la file d'envoi jusqu'a 15 s : le job mail:move est retarde et rejoue par l'appelant).
 export async function ensureArchiveMailbox(
 	src: ArchiveSource,
-	o: { imapSynced: boolean; queues: SmtpQueues; create: boolean; waitMs?: number },
-): Promise<boolean> {
+	o: { imapSynced: boolean; queues: SmtpQueues; create: boolean; waitMs?: number; wait?: boolean },
+): Promise<boolean | "pending"> {
 	if (await hasArchive(src.identityId)) return true;
 	if (!o.create) return false;
 	if (o.imapSynced) {
@@ -48,6 +50,7 @@ export async function ensureArchiveMailbox(
 			{ name: "Archive", parentId: null, identityId: src.identityId, ownerId: src.ownerId, kind: "archive", slug: "archive" },
 			{ attempts: 1, removeOnComplete: true, removeOnFail: true },
 		);
+		if (o.wait === false) return "pending";
 		await job.waitUntilFinished(o.queues.smtpEvents, o.waitMs);
 	} else {
 		await db.insert(mailboxes).values({
@@ -72,12 +75,20 @@ export async function enqueueArchiveMove(o: {
 	queues: SmtpQueues;
 	create: boolean;
 	waitMs?: number;
+	wait?: boolean;
 	expiresAt?: string | null;
 	sentArchive?: SentArchiveMark;
 	jobOpts: Record<string, unknown>;
 }): Promise<"queued" | "no-archive"> {
 	const { src, threadIds, imapSynced, queues, expiresAt, sentArchive } = o;
-	if (!(await ensureArchiveMailbox(src, { imapSynced, queues, create: o.create, waitMs: o.waitMs }))) return "no-archive";
+	const ensured = await ensureArchiveMailbox(src, { imapSynced, queues, create: o.create, waitMs: o.waitMs, wait: o.wait });
+	if (!ensured) return "no-archive";
+	// Creation postee sans attente : le job part apres 3 s et dispose d'au moins 5 essais ; moveMail
+	// echoue tant que le dossier manque, le fil reste en Inbox.
+	const jobOpts =
+		ensured === "pending"
+			? { ...o.jobOpts, delay: 3000, attempts: Math.max(Number(o.jobOpts.attempts) || 1, 5), backoff: o.jobOpts.backoff ?? { type: "exponential", delay: 1500 } }
+			: o.jobOpts;
 	await queues.smtpQueue.add(
 		"mail:move",
 		{
@@ -89,7 +100,7 @@ export async function enqueueArchiveMove(o: {
 			...(expiresAt ? { expiresAt } : {}),
 			...(sentArchive ? { sentArchive } : {}),
 		},
-		o.jobOpts,
+		jobOpts,
 	);
 	return "queued";
 }

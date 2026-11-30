@@ -137,6 +137,33 @@ async function main() {
 		assert(out === "no-archive" && q.added.every((a) => a.name !== "mail:move"), "dossier jamais cree : no-archive, aucun mail:move");
 	}
 
+	// 6b. F1, defaut 5 : wait false (etape d'envoi) : mailbox:add-new poste sans attente, mail:move retarde
+	// et rejoue plus longtemps (moveMail echoue tant que le dossier manque) ; Archive deja la : rien de change.
+	{
+		const f = await createUserFixture("enq-nowait");
+		const q = fakeQueues();
+		const out = await enqueueArchiveMove({
+			src: f.inbox, threadIds: [f.thread.id], imapSynced: true, queues: q.queues, create: true, wait: false,
+			jobOpts: { attempts: 3, backoff: { type: "exponential", delay: 1500 } },
+		});
+		assert(out === "queued" && q.waits.length === 0, `wait false : aucune attente, queued (${out}, ${q.waits.length})`);
+		assert(q.added.length === 2 && q.added[0].name === "mailbox:add-new" && q.added[1].name === "mail:move", "wait false : mailbox:add-new puis mail:move");
+		const o = q.added[1].opts;
+		assert(o.delay >= 3000 && o.attempts >= 5 && o.backoff?.type === "exponential", `wait false : mail:move retarde, rejoue plus longtemps (${JSON.stringify(o)})`);
+
+		const g = await createUserFixture("enq-nowait-present");
+		await db.insert(mailboxes).values({
+			ownerId: g.user.id, workspaceId: g.workspace.id, identityId: g.identity.id,
+			kind: "archive", name: "Archive", slug: "archive", isDefault: false, metaData: {},
+		});
+		const p = fakeQueues();
+		await enqueueArchiveMove({
+			src: g.inbox, threadIds: [g.thread.id], imapSynced: true, queues: p.queues, create: true, wait: false,
+			jobOpts: { attempts: 3 },
+		});
+		assert(p.added.length === 1 && p.added[0].opts.delay === undefined && p.added[0].opts.attempts === 3, "wait false, Archive presente : job inchange, sans delai");
+	}
+
 	// 7. ensureArchiveMailbox : existence sans filtre utilisateur, rend true sans rien poster.
 	{
 		const f = await createUserFixture("enq-ensure");

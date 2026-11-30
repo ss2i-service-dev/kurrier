@@ -109,7 +109,8 @@ export async function archiveAfterSend(
 		imapSynced: await inboxImapSynced(inbox.id),
 		queues: deps.queues,
 		create: true,
-		waitMs: 15_000,
+		// Ne bloque pas la file d'envoi sur la creation du dossier Archive : job retarde et rejoue.
+		wait: false,
 		sentArchive: { acceptedAt: row.acceptedAt?.toISOString() ?? null },
 		jobOpts: {
 			attempts: 3,

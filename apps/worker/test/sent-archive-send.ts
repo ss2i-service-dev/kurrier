@@ -7,7 +7,7 @@
 //   scripts/test.sh worker apps/worker/test/sent-archive-send.ts
 import { assert } from "./mcp-test-env";
 import { createUserFixture } from "./mcp-fixtures";
-import { db, mailboxes, mailboxThreads, messages, threads, workspaces } from "@db";
+import { db, mailboxes, mailboxSync, mailboxThreads, messages, threads, workspaces } from "@db";
 import { ARCHIVE_ON_SEND_META_KEY, sentArchiveJobId, upsertMailboxThreadItem } from "@common";
 import { and, eq } from "drizzle-orm";
 import { readFileSync } from "node:fs";
@@ -149,6 +149,35 @@ async function main() {
 			{ queues: q2.queues, ownAddresses: own, enabled: on },
 		);
 		assert(r2 === "skipped" && q2.smtp.length === 0 && q2.search.length === 0, `second appel : skipped, aucun job (${r2})`);
+	}
+
+	// F1, defaut 5 : l'etape d'envoi n'attend jamais la creation du dossier Archive (file d'envoi bloquee
+	// jusqu'a 15 s) : mailbox:add-new est poste, mail:move est retarde, le fil reste en Inbox jusque-la.
+	console.log("# dossier Archive absent, Inbox synchronisee : creation postee sans attente, job retarde, rien d'attendu");
+	{
+		const g = await createUserFixture("sent-archive-send-nowait");
+		await db.insert(mailboxSync).values({ identityId: g.identity.id, mailboxId: g.inbox.id, uidValidity: 1n });
+		const c = await msgIn(g, g.inbox.id, { from: CLIENT, seen: true, date: BEFORE });
+		const s = await msgIn(g, g.sent.id, { from: g.email, seen: true, date: ACCEPTED, thread: c.threadId });
+		const q = fakeQueues();
+		let waited = 0;
+		const smtpQueue = {
+			add: async (name: string, data: any, opts?: any) => {
+				q.smtp.push({ name, data, opts });
+				return { waitUntilFinished: async () => void waited++ };
+			},
+		};
+		const r = await archiveAfterSend(
+			{
+				row: row("ledger-nowait", { threadId: c.threadId, identityId: g.identity.id, ownerId: g.user.id, workspaceId: g.workspace.id }),
+				messageRowId: s.id,
+			},
+			{ queues: { ...q.queues, smtpQueue }, ownAddresses: async () => [g.email], enabled: on },
+		);
+		assert(r === "queued" && waited === 0, `queued sans attente (${r}, ${waited} attente)`);
+		assert(q.smtp.map((x) => x.name).join() === "mailbox:add-new,mail:move", `creation puis move (${q.smtp.map((x) => x.name)})`);
+		const o = q.smtp[1].opts;
+		assert(o.delay >= 3000 && o.attempts >= 5 && !String(o.jobId).includes(":"), `mail:move retarde, rejoue, jobId sans « : » (${JSON.stringify(o)})`);
 	}
 
 	console.log("# fil reel = celui du message envoye (fil fusionne), pas rendered.threadId");

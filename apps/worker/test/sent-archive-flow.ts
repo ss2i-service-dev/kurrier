@@ -35,7 +35,8 @@ const boxesOf = async (threadId: string) =>
 type Call = { name: string; data: any; opts: any };
 
 // File factice : enregistre chaque add ; smtpQueue rend un job dont waitUntilFinished est un no-op.
-function fakeQueues() {
+// `completed` : jobIds des jobs deja termines (getJob rend alors un job termine, comme BullMQ le garde).
+function fakeQueues(completed: string[] = []) {
 	const smtp: Call[] = [];
 	const search: Call[] = [];
 	return {
@@ -47,6 +48,7 @@ function fakeQueues() {
 					smtp.push({ name, data, opts });
 					return { waitUntilFinished: async () => undefined };
 				},
+				getJob: async (id: string) => (completed.includes(id) ? { isCompleted: async () => true } : undefined),
 			},
 			smtpEvents: {},
 			searchIngestQueue: {
@@ -140,9 +142,10 @@ async function main() {
 
 	// Sa propre copie revenue en Inbox puis rearchiveOwnCopy, appelee comme parseAndStoreEmail (champs du
 	// message place, adresses du proprietaire) ; Cc d'une liste, donc pas adressee a l'identite de l'Inbox.
-	const returnCopy = async (s: Awaited<ReturnType<typeof sendReply>>) => {
+	// `sendDone` : le job d'archivage de l'envoi a deja ete execute par le worker.
+	const returnCopy = async (s: Awaited<ReturnType<typeof sendReply>>, sendDone = false) => {
 		const placed = await ingest(f, { from: `Moi <${f.email}>`, to: CLIENT, cc: LIST, parent: s.clientMid, messageId: s.sentMid, seen: true });
-		const q = fakeQueues();
+		const q = fakeQueues(sendDone ? [s.job.opts.jobId] : []);
 		const message = placed.message;
 		const r = await rearchiveOwnCopy(
 			{ id: message.id, threadId: placed.threadId, mailboxId: f.inbox.id, messageId: message.messageId, to: message.to, cc: message.cc },
@@ -172,7 +175,7 @@ async function main() {
 		const s = await sendReply();
 		await moveMail(s.job.data, new Map());
 		assert(!(await rowOf(s.threadId, f.inbox.id)), "apres le move : plus de ligne Inbox");
-		const { placed, r, q } = await returnCopy(s);
+		const { placed, r, q } = await returnCopy(s, true);
 		assert(placed.threadId === s.threadId, "la copie rejoint le meme fil");
 		const back = await rowOf(s.threadId, f.inbox.id);
 		assert(back?.messageCount === 1 && back.unreadCount === 0, `la copie est d'abord en Inbox, lue (${back?.messageCount}/${back?.unreadCount})`);
@@ -233,6 +236,26 @@ async function main() {
 		await moveMail(t.job.data, new Map());
 		const inbox2 = await rowOf(t.threadId, f.inbox.id);
 		assert(inbox2?.messageCount === 2 && inbox2.unreadCount === 0 && !(await rowOf(t.threadId, archive.id)), `reponse lue mais arrivee apres l'envoi : le fil reste (${inbox2?.messageCount})`);
+	}
+
+	// F1, defaut 3 : le fil a ete range par le move de l'envoi, puis remis a la main en Inbox ; la copie
+	// tardive d'une liste ne le range pas une seconde fois. Le meme envoi sans retour a la main (la copie
+	// arrive seule en Inbox, test 2) ou avant le move (test 3) est rangee comme avant.
+	console.log("# 5. fil remis a la main en Inbox apres le move de l'envoi, puis copie tardive : le fil reste");
+	{
+		const s = await sendReply();
+		await moveMail(s.job.data, new Map());
+		assert(!(await rowOf(s.threadId, f.inbox.id)), "apres le move de l'envoi : plus de ligne Inbox");
+		await moveMail({ threadId: s.threadId, threadIds: [s.threadId], mailboxId: archive.id, op: "move", toMailboxId: f.inbox.id, moveImap: false }, new Map());
+		assert((await rowOf(s.threadId, f.inbox.id))?.messageCount === 1, "remis a la main en Inbox");
+		const { r, q } = await returnCopy(s, true);
+		assert(r === "skipped" && q.smtp.length === 0, `copie tardive : rien en file (${r}, ${q.smtp.length})`);
+		assert((await rowOf(s.threadId, f.inbox.id))?.messageCount === 2 && !(await rowOf(s.threadId, archive.id)), "le fil reste en Inbox avec la copie");
+
+		// Meme restauration, mais le job d'envoi n'a pas encore tourne (rien de passe) : comme avant.
+		const t = await sendReply();
+		const late = await returnCopy(t);
+		assert(late.r === "queued" && late.q.smtp.length === 1, `job d'envoi pas passe : copie rangee comme avant (${late.r})`);
 	}
 
 	console.log("# message-payload-parser.ts : la garde B est appelee pour un message du proprietaire, sans faire echouer l'ingestion");

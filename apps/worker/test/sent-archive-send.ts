@@ -132,7 +132,7 @@ async function main() {
 		const o = q.smtp[0].opts;
 		assert(o.jobId === sentArchiveJobId({ cause: "send", ref: "ledger-1", mailboxId: f.inbox.id, threadId: t.threadId }), `jobId (${o.jobId})`);
 		assert(!String(o.jobId).includes(":"), "jobId sans « : »");
-		assert(o.attempts >= 3 && o.backoff?.type === "exponential" && o.removeOnComplete === true && o.removeOnFail === false, `rejeu du job (${JSON.stringify(o)})`);
+		assert(o.attempts >= 3 && o.backoff?.type === "exponential" && o.removeOnComplete?.age === 86_400 && o.removeOnFail === false, `rejeu du job, termine garde 24 h pour la garde B (${JSON.stringify(o)})`);
 		assert(q.search.length === 1 && q.search[0].name === "refresh-thread" && q.search[0].data.threadId === t.threadId, "refresh-thread du fil");
 		assert(q.search[0].opts.jobId === `ss2i-refresh-thread-${t.threadId}` && q.search[0].opts.delay === 5_000, `options de refresh-thread (${JSON.stringify(q.search[0].opts)})`);
 

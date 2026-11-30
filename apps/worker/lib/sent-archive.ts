@@ -43,7 +43,11 @@ export async function archiveOnSendEnabled(
 }
 
 type SendQueues = {
-	smtpQueue: { add: (name: string, data: any, opts?: any) => Promise<{ waitUntilFinished: (events: any, ttl?: number) => Promise<unknown> }> };
+	smtpQueue: {
+		add: (name: string, data: any, opts?: any) => Promise<{ waitUntilFinished: (events: any, ttl?: number) => Promise<unknown> }>;
+		// Optionnel : un job termine reste lisible (removeOnComplete avec age) pour la garde B.
+		getJob?: (id: string) => Promise<{ isCompleted: () => Promise<boolean> } | undefined | null>;
+	};
 	smtpEvents: unknown;
 	searchIngestQueue: { add: (name: string, data: any, opts?: any) => Promise<unknown> };
 };
@@ -111,7 +115,9 @@ export async function archiveAfterSend(
 		jobOpts: {
 			attempts: 3,
 			backoff: { type: "exponential", delay: 1500 },
-			removeOnComplete: true,
+			// Garde (24 h, comme la fenetre de la garde B) : rearchiveOwnCopy lit ce job pour savoir que le
+			// move de l'envoi est deja passe (fil remis a la main en Inbox, copie tardive d'une liste).
+			removeOnComplete: { age: SENT_ARCHIVE_COPY_MAX_AGE_MS / 1000 },
 			removeOnFail: false,
 			jobId: sentArchiveJobId({ cause: "send", ref: row.id, mailboxId: inbox.id, threadId }),
 		},
@@ -181,6 +187,15 @@ export async function rearchiveOwnCopy(
 	if (sentArchiveBlockedThreads(inboxMsgs, deps.ownAddresses, acceptedAt).has(m.threadId)) {
 		console.info(`[sent-archive] copie ${m.id} : fil ${m.threadId} garde en Inbox (message d'un tiers non lu ou recu apres l'envoi)`);
 		return "kept";
+	}
+
+	// Le move de l'envoi (job `send` du meme ledger, meme fil, meme Inbox) est deja passe et l'Inbox porte
+	// d'autres messages que cette copie : le fil a ete remis a la main en Inbox, la copie tardive ne le
+	// range pas une seconde fois. Une copie seule en Inbox (le fil est en Archive) est rangee avec lui.
+	const sendJob = await deps.queues.smtpQueue.getJob?.(sentArchiveJobId({ cause: "send", ref: sent.id, mailboxId: box.id, threadId: m.threadId }));
+	if (sendJob && (await sendJob.isCompleted()) && inboxMsgs.some((x) => x.id !== m.id)) {
+		console.info(`[sent-archive] copie ${m.id} : fil ${m.threadId} deja archive par l'envoi puis remis en Inbox, laisse en Inbox`);
+		return "skipped";
 	}
 
 	const outcome = await enqueueArchiveMove({

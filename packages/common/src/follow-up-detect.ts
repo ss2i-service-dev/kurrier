@@ -110,7 +110,10 @@ const MONTHS: Record<string, number> = {
 const WD = Object.keys(WEEKDAYS).join("|");
 const MO = Object.keys(MONTHS).join("|");
 const PREP = String.raw`(?:d'ici|avant|pour|jusqu'(?:a|au)|au plus tard|by|before|until|till|no later than|for|due)`;
-const ART = String.raw`(?:\s+(?:le|ce|next|this|the|on))?`;
+// Marqueurs d'echeance stricts (date numerique) : sans « pour » ni « for », simples prepositions.
+const DEADLINE_FR = String.raw`(?:d'ici|avant|jusqu'(?:a|au)|au plus tard)`;
+const DEADLINE_EN = String.raw`(?:by|before|until|till|no later than|due)`;
+const ART =String.raw`(?:\s+(?:le|ce|next|this|the|on))?`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const ymd = (t: number): string => new Date(t).toISOString().slice(0, 10);
@@ -140,7 +143,11 @@ function citedDueDate(body: string, sentAt: Date): string | null {
 	};
 	const year = (y: string | undefined, fallback: number): number => (y ? (y.length === 2 ? 2000 + Number(y) : Number(y)) : fallback);
 
-	scan(new RegExp(String.raw`\b${PREP}${ART}\s+(${WD})\b`), (m) => today + (((WEEKDAYS[m[1]] - wd + 6) % 7) + 1) * DAY_MS);
+	scan(new RegExp(String.raw`\b${PREP}${ART}\s+(${WD})\b`), (m) => {
+		// Le jour meme compte (+0), sauf « next Monday » dit un lundi : la semaine suivante.
+		const gap = (WEEKDAYS[m[1]] - wd + 7) % 7;
+		return today + (gap === 0 && /\bnext\s+\S+$/.test(m[0]) ? 7 : gap) * DAY_MS;
+	});
 	scan(new RegExp(String.raw`\b${PREP}\s+(?:demain|tomorrow)\b`), () => today + DAY_MS);
 	scan(new RegExp(String.raw`\b${PREP}\s+(?:ce soir|aujourd'hui|today|tonight|eod|cob|(?:the )?end of (?:the )?(?:day|business)|la fin de (?:la )?journee)`), () => today);
 	scan(new RegExp(String.raw`\b${PREP}(?:\s+la|\s+the)?\s+(?:fin de (?:la )?semaine|end of (?:the )?week|eow)\b`), () => today + ((5 - wd + 7) % 7) * DAY_MS);
@@ -150,9 +157,18 @@ function citedDueDate(body: string, sentAt: Date): string | null {
 	scan(new RegExp(String.raw`\b${PREP}${ART}\s+(${MO})\s+(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*[:h])(?:,?\s+(\d{4}))?`), (m) =>
 		m[3] ? real(Number(m[3]), MONTHS[m[1]], Number(m[2])) : noYear(MONTHS[m[1]], Number(m[2])),
 	);
-	scan(new RegExp(String.raw`\b${PREP}${ART}\s+(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b`), (m) =>
-		m[3] ? real(year(m[3], sy), Number(m[2]), Number(m[1])) : noYear(Number(m[2]), Number(m[1])),
-	);
+	// Date numerique : seulement derriere un marqueur d'echeance (pas « pour » ni « for »). JJ/MM derriere un marqueur
+	// francais ; derriere un marqueur anglais, lue seulement quand un nombre depasse 12 (25/12, 12/25) ou que les deux sont egaux.
+	const numeric = (m: RegExpExecArray, english: boolean): number | null => {
+		const a = Number(m[1]);
+		const b = Number(m[2]);
+		const [d, mo] = english && a !== b ? (a > 12 && b <= 12 ? [a, b] : b > 12 && a <= 12 ? [b, a] : [0, 0]) : [a, b];
+		if (!d) return null;
+		return m[3] ? real(year(m[3], sy), mo, d) : noYear(mo, d);
+	};
+	const NUM = String.raw`${ART}\s+(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b`;
+	scan(new RegExp(String.raw`\b${DEADLINE_FR}${NUM}`), (m) => numeric(m, false));
+	scan(new RegExp(String.raw`\b${DEADLINE_EN}${NUM}`), (m) => numeric(m, true));
 	// Jour seul (« d'ici le 12 ») : ce mois-ci, sinon le prochain mois ou ce jour existe ; ni heure ni quantite.
 	scan(
 		new RegExp(String.raw`\b${PREP}\s+(?:le|the)\s+(\d{1,2})(?:er|st|nd|rd|th)?\b(?!\s*[/:h\d])(?!\s+(?:of\s+)?(?:${MO}))(?!\s+(?:jours?|euros?|personnes?|ans|days?|people)\b)`),

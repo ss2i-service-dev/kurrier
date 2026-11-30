@@ -70,6 +70,15 @@ const POSITIFS: Row[] = [
 	["Please confirm by the end of the week.", true, "2026-12-04"],
 	["Merci de me confirmer avant le 31/02.", true, null],
 	["Merci de me confirmer avant 18h.", true, null],
+	// Date numerique : JJ/MM derriere un marqueur francais ; en anglais, jamais devinee quand elle est ambigue
+	["Could you reply by 12/04?", true, null],
+	["Please confirm before 03/12.", true, null],
+	["Please confirm by 25/12.", true, "2026-12-25"],
+	["Please confirm by 12/25.", true, "2026-12-25"],
+	["Merci de me confirmer d'ici le 03/12.", true, "2026-12-03"],
+	// Une simple preposition n'est pas un marqueur d'echeance
+	["Could you send the file for the 12/04?", true, null],
+	["Merci de me confirmer pour le 12/12.", true, null],
 	// Deux echeances : la plus proche
 	["Merci de me confirmer avant le 20 décembre, idéalement d'ici mardi.", true, "2026-12-01"],
 ];
@@ -168,6 +177,15 @@ test("la reason nomme la regle declenchee", () => {
 test("followUpBody : citation, signature et URL retirees", () => {
 	assert.equal(followUpBody("Salut\nvoir https://x.fr/a?b=1\n-- \nSam"), "salut\nvoir");
 	assert.equal(followUpBody("A\n> cite\nB"), "a\nb");
+});
+
+test("un jour de semaine cite le jour meme de l'envoi donne ce jour, pas le suivant", () => {
+	const vendredi = new Date("2026-12-04T09:00:00Z");
+	const v = detectFollowUp("Merci de me confirmer d'ici vendredi.", vendredi);
+	assert.equal(v.dueDate, "2026-12-04");
+	assert.equal(detectFollowUp("Could you reply by Friday?", vendredi).dueDate, "2026-12-04");
+	assert.equal(detectFollowUp("Could you reply before next Friday?", vendredi).dueDate, "2026-12-11");
+	assert.equal(followUpDueAt(vendredi, v.dueDate, vendredi).dueAt.toISOString(), "2026-12-07T06:00:00.000Z");
 });
 
 test("le verdict respecte le contrat de MT14 et se branche sur followUpDueAt", () => {

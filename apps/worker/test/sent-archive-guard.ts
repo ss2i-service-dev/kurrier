@@ -7,6 +7,8 @@ import {
 	ARCHIVE_ON_SEND_META_KEY,
 	SENT_ARCHIVE_COPY_MAX_AGE_MS,
 	addressedTo,
+	archiveOnSendFor,
+	isGmailMailboxMetas,
 	isThirdParty,
 	sentArchiveBlockedThreads,
 	sentArchiveJobId,
@@ -136,6 +138,37 @@ test("sentArchiveJobId : format et aucun deux-points", () => {
 	assert.equal(id, "sent-archive-send-r-1-mb-th");
 	assert.ok(!id.includes(":"));
 	assert.equal(sentArchiveJobId({ cause: "copy", ref: "m1", mailboxId: "mb", threadId: "th" }), "sent-archive-copy-m1-mb-th");
+});
+
+// MT8b : reglage par utilisateur et par identite, defaut Gmail.
+test("isGmailMailboxMetas : chemin [Gmail] ou special-use \\All", () => {
+	assert.equal(isGmailMailboxMetas([]), false);
+	assert.equal(isGmailMailboxMetas([null, {}, { imap: {} }]), false);
+	assert.equal(isGmailMailboxMetas([{ imap: { path: "INBOX", specialUse: null } }, { imap: { path: "Sent" } }]), false);
+	assert.equal(isGmailMailboxMetas([{ imap: { path: "INBOX" } }, { imap: { path: "[Gmail]/Sent Mail" } }]), true);
+	assert.equal(isGmailMailboxMetas([{ imap: { path: "[gmail]/Corbeille" } }]), true, "insensible a la casse");
+	assert.equal(isGmailMailboxMetas([{ imap: { path: "Tous", specialUse: "\\All" } }]), true);
+	assert.equal(isGmailMailboxMetas([{ imap: { path: "Tous", specialUse: "\\all" } }]), true);
+	assert.equal(isGmailMailboxMetas([{ imap: { path: "Archive", specialUse: "\\Archive" } }]), false);
+	assert.equal(isGmailMailboxMetas([{ imap: { path: "Mes [Gmail]" } }]), false, "prefixe seulement");
+});
+
+test("archiveOnSendFor : valeur par identite, sinon defaut Gmail", () => {
+	const K = ARCHIVE_ON_SEND_META_KEY;
+	assert.equal(archiveOnSendFor(null, "u", "i", true), true, "meta nul, Gmail");
+	assert.equal(archiveOnSendFor(null, "u", "i", false), false, "meta nul, autre");
+	assert.equal(archiveOnSendFor({}, "u", "i", true), true);
+	assert.equal(archiveOnSendFor({}, "u", "i", false), false);
+	assert.equal(archiveOnSendFor({ [K]: { u: { i: false } } }, "u", "i", true), false, "false enregistre bat le defaut Gmail");
+	assert.equal(archiveOnSendFor({ [K]: { u: { i: true } } }, "u", "i", false), true, "true enregistre bat le defaut");
+	assert.equal(archiveOnSendFor({ [K]: { u: { j: false } } }, "u", "i", true), true, "autre identite sans effet");
+	assert.equal(archiveOnSendFor({ [K]: { u: { j: true } } }, "u", "i", false), false, "autre identite sans effet");
+	assert.equal(archiveOnSendFor({ [K]: { v: { i: false } } }, "u", "i", true), true, "autre utilisateur sans effet");
+	assert.equal(archiveOnSendFor({ [K]: { u: false } }, "u", "i", true), false, "booleen a plat : toutes les identites");
+	assert.equal(archiveOnSendFor({ [K]: { u: true } }, "u", "j", false), true, "booleen a plat : toutes les identites");
+	assert.equal(archiveOnSendFor({ [K]: { u: { i: "oui" } } }, "u", "i", false), false, "valeur non booleenne ignoree");
+	assert.equal(archiveOnSendFor({ [K]: "x" }, "u", "i", true), true, "cle mal formee : defaut");
+	assert.equal(archiveOnSendFor({ [K]: { u: null } }, "u", "i", true), true);
 });
 
 if (failures) {

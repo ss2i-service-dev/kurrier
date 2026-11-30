@@ -34,8 +34,6 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
     const rfcStyle = await rfcStyleEnabled();
     // ss2i : delai d'annulation de l'envoi (par utilisateur).
     const undoSeconds = await undoSendSeconds();
-    // ss2i : archivage du fil apres l'envoi d'une reponse (par utilisateur, cote serveur).
-    const archiveOnSend = await archiveOnSendEnabled();
     // ss2i : interface classique ou nouvelle (par utilisateur).
     const uiMode = await interfaceMode();
     const rls = await rlsClient();
@@ -45,6 +43,8 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
             .from(identities)
             .where(eq(identities.publicId, paramsResolved.identityPublicId))
     );
+    // ss2i : archivage du fil apres l'envoi d'une reponse (par utilisateur et par identite, cote serveur).
+    const archiveOnSend = await archiveOnSendEnabled(identity.id);
 
     const updateName = async (_prev: FormState, formData: FormData): Promise<FormState> => {
         "use server";
@@ -92,7 +92,7 @@ async function Page({params}: {params: Promise<Record<string, string>>}) {
         <SettingsGeneral updateName={updateName} identity={identity} />
         <SettingsSignature updateSignature={updateSignature} identity={identity} />
         <SettingsUnreadPanel enabled={unreadPanelOn} listPreview={listPreview} threadOrder={conversationOrder} listUnderThread={listUnder} />
-        <SettingsComposeStyle enabled={rfcStyle} undoSeconds={undoSeconds} archiveOnSend={archiveOnSend} />
+        <SettingsComposeStyle enabled={rfcStyle} undoSeconds={undoSeconds} archiveOnSend={archiveOnSend} identityId={identity.id} />
         <SettingsInterface mode={uiMode} />
     </>
 }

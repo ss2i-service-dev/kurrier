@@ -14,11 +14,13 @@ import { useK } from "@/components/k/ui-context";
 function SettingsComposeStyle({
 	enabled: initial,
 	undoSeconds: initialUndo = 30,
-	archiveOnSend: initialArchive = true,
+	archiveOnSend: initialArchive = false,
+	identityId,
 }: {
 	enabled: boolean;
 	undoSeconds?: number;
 	archiveOnSend?: boolean;
+	identityId: string;
 }) {
 	const [undoSeconds, setUndo] = useState(initialUndo);
 	const [enabled, setEnabled] = useState(initial);
@@ -46,11 +48,12 @@ function SettingsComposeStyle({
 		});
 	};
 
-	// ss2i : archivage du fil apres l'envoi d'une reponse (lu par le worker apres un envoi accepte).
+	// ss2i : archivage du fil apres l'envoi d'une reponse (lu par le worker apres un envoi accepte),
+	// reglage propre a cette identite.
 	const onArchiveChange = (next: boolean) => {
 		setArchiveOnSend(next);
 		startArchiveTransition(async () => {
-			const r = await setArchiveOnSendEnabled(next);
+			const r = await setArchiveOnSendEnabled(identityId, next);
 			if (r?.success === false) {
 				setArchiveOnSend(!next);
 				toast.error(r.error ?? k("Could not save the preference", "Impossible d'enregistrer la préférence"));
@@ -107,8 +110,8 @@ function SettingsComposeStyle({
 				className="mt-5"
 				label={k("Archive the conversation after sending a reply", "Archiver le fil après l'envoi d'une réponse")}
 				description={k(
-					"When you reply or forward, the conversation leaves the inbox for the archive once the message is sent. A new reply brings it back. A conversation holding an unread message, or a reply received in the meantime, stays in the inbox.",
-					"Quand vous répondez ou transférez, le fil quitte la boîte de réception pour l'archive une fois le message parti. Une nouvelle réponse le fait revenir. Un fil qui contient un message non lu, ou une réponse arrivée entre-temps, reste dans la boîte de réception.",
+					"When you reply or forward, the conversation leaves the inbox for the archive once the message is sent. A new reply brings it back. A conversation holding an unread message, or a reply received in the meantime, stays in the inbox. On by default on Gmail accounts.",
+					"Quand vous répondez ou transférez, le fil quitte la boîte de réception pour l'archive une fois le message parti. Une nouvelle réponse le fait revenir. Un fil qui contient un message non lu, ou une réponse arrivée entre-temps, reste dans la boîte de réception. Activé par défaut sur les comptes Gmail.",
 				)}
 				checked={archiveOnSend}
 				disabled={archivePending}

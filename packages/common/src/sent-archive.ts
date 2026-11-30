@@ -4,8 +4,36 @@
 // l'acceptation de l'envoi par le SMTP (une reponse ne se cache jamais).
 import { parseAddressField } from "./address-field";
 
-// Cle de workspaces.meta : { [userId]: boolean }, lue par coalesce(..., true).
+// Cle de workspaces.meta : { [userId]: { [identityId]: boolean } }, lue par archiveOnSendFor.
 export const ARCHIVE_ON_SEND_META_KEY = "ss2iArchiveOnSend";
+
+// Compte Gmail, deduit des boites deja en base (mailboxes.meta, sans appel IMAP) : un chemin sous
+// [Gmail] ou le special-use \All, meme critere que isGmailAccountFromBoxes (discover-gmail.ts).
+export function isGmailMailboxMetas(metas: Iterable<unknown>): boolean {
+	for (const m of metas) {
+		const imap = (m as { imap?: { path?: unknown; specialUse?: unknown } } | null)?.imap;
+		if (!imap) continue;
+		if (typeof imap.path === "string" && /^\[gmail\]/i.test(imap.path)) return true;
+		if (typeof imap.specialUse === "string" && imap.specialUse.toLowerCase() === "\\all") return true;
+	}
+	return false;
+}
+
+// Reglage de l'utilisateur pour une identite : la valeur enregistree ([userId][identityId]), sinon
+// un booleen a plat [userId] (ancien format, valable pour toutes les identites), sinon le defaut
+// de l'identite : actif sur un compte Gmail (c'est le comportement de son interface), inactif ailleurs.
+export function archiveOnSendFor(
+	meta: unknown,
+	userId: string,
+	identityId: string,
+	isGmail: boolean,
+): boolean {
+	const perUser = (meta as Record<string, unknown> | null | undefined)?.[ARCHIVE_ON_SEND_META_KEY];
+	const mine = perUser && typeof perUser === "object" ? (perUser as Record<string, unknown>)[userId] : undefined;
+	if (typeof mine === "boolean") return mine;
+	const v = mine && typeof mine === "object" ? (mine as Record<string, unknown>)[identityId] : undefined;
+	return typeof v === "boolean" ? v : isGmail;
+}
 
 // Garde B : au-dela, la copie revenue en Inbox n'est plus celle d'un envoi courant (backfill d'historique).
 export const SENT_ARCHIVE_COPY_MAX_AGE_MS = 24 * 60 * 60 * 1000;

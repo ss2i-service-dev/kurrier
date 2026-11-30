@@ -28,34 +28,43 @@ test("action serveur : \"use server\" en tete", () => {
 	assert.match(src(FILE), /^"use server";/);
 });
 
-test("la cle litterale du fichier est ARCHIVE_ON_SEND_META_KEY", () => {
+test("la cle litterale du fichier est ARCHIVE_ON_SEND_META_KEY (lue par archiveOnSendFor)", () => {
 	const s = code(FILE);
 	assert.equal(ARCHIVE_ON_SEND_META_KEY, "ss2iArchiveOnSend");
 	assert.ok(s.includes(`'${ARCHIVE_ON_SEND_META_KEY}'`), "cle dans le SQL de l'ecriture");
-	assert.ok(s.includes(`->'${ARCHIVE_ON_SEND_META_KEY}'`), "cle dans le SQL de la lecture");
+	assert.match(s, /from "@common\/sent-archive";/, "helper de lecture partage avec le worker");
 	const cles = new Set(Array.from(s.matchAll(/ss2i[A-Za-z]+/g), (m) => m[0]));
 	assert.deepEqual([...cles], [ARCHIVE_ON_SEND_META_KEY], "aucune autre cle ss2i*");
 });
 
-test("lecture : coalesce(..., true), actif par defaut, sans contexte ou en erreur aussi", () => {
+test("lecture : par identite, helper partage archiveOnSendFor, defaut Gmail lu dans les boites", () => {
 	const s = code(FILE);
-	assert.match(s, /coalesce\([^;]*,\s*true\)/, "coalesce(..., true)");
 	const at = s.indexOf("export async function archiveOnSendEnabled");
 	assert.ok(at > 0, "archiveOnSendEnabled introuvable");
 	const body = s.slice(at, s.indexOf("\nexport ", at + 10));
-	assert.match(body, /if \(!ctx\) return true;/, "sans contexte : true");
-	assert.match(body, /catch \{\s*return true;/, "en erreur : true");
+	assert.match(body.slice(0, 80), /\(identityId:\s*string\)/, "identityId en parametre");
+	assert.match(body, /archiveOnSendFor\(/, "helper partage du worker");
+	assert.match(body, /isGmailMailboxMetas\(/, "defaut Gmail deduit des boites en base");
+	assert.match(body, /from\(mailboxes\)/, "boites de l'identite");
+	assert.match(body, /eq\(mailboxes\.identityId,\s*identityId\)/);
+	assert.match(body, /if \(!ctx\) return false;/, "sans contexte : false");
+	assert.match(body, /catch \{\s*return false;/, "en erreur : false");
+	assert.ok(!/coalesce\(/.test(s), "plus de coalesce(..., true) : le defaut depend de l'identite");
 });
 
-test("ecriture : setArchiveOnSendEnabled(enabled), update jsonb_build_object, aucun revalidatePath", () => {
+test("ecriture : setArchiveOnSendEnabled(identityId, enabled), cle imbriquee [utilisateur][identite], aucun revalidatePath", () => {
 	const s = code(FILE);
 	const at = s.indexOf("export async function setArchiveOnSendEnabled");
 	assert.ok(at > 0, "setArchiveOnSendEnabled introuvable");
 	const body = s.slice(at);
-	assert.match(body.slice(0, 80), /\(enabled:\s*boolean\)/);
+	assert.match(body.slice(0, 100), /\(identityId:\s*string,\s*enabled:\s*boolean\)/);
 	assert.match(body, /update workspaces/);
 	assert.match(body, /jsonb_build_object\(/);
+	assert.match(body, /\$\{identityId\}::text/, "cle de l'identite");
+	assert.match(body, /\$\{ctx\.userId\}::text/, "cle de l'utilisateur");
 	assert.match(body, /Boolean\(enabled\)/);
+	assert.match(body, /from\(identities\)/, "l'identite doit appartenir au workspace");
+	assert.match(body, /eq\(identities\.workspaceId,\s*ctx\.workspaceId\)/);
 	assert.ok(!/revalidatePath/.test(s), "aucun layout ne lit l'option");
 });
 
@@ -80,14 +89,22 @@ test("reglages : le composant importe setArchiveOnSendEnabled, porte le libelle 
 	assert.ok(s.includes("Archivage après envoi désactivé."), "toast desactive");
 	assert.equal((s.match(/<Switch\b/g) ?? []).length, 2, "deux Switch");
 	assert.match(s, /className="mt-5"[\s\S]{0,40}label=\{k\(\s*"Archive the conversation/, "second Switch en mt-5");
-	assert.match(s, /await setArchiveOnSendEnabled\(next\)/);
+	assert.match(s, /identityId: string/, "prop identityId");
+	assert.match(s, /await setArchiveOnSendEnabled\(identityId, next\)/);
+	assert.ok(s.includes("Activé par défaut sur les comptes Gmail"), "libelle francais du defaut");
+	assert.ok(s.includes("On by default on Gmail accounts"), "libelle anglais du defaut");
 });
 
-test("reglages : la page lit archiveOnSendEnabled() et le passe au composant", () => {
+test("reglages : la page lit archiveOnSendEnabled(identite) et le passe au composant avec l'identite", () => {
 	const s = src(PAGE);
 	assert.match(s, /import \{ archiveOnSendEnabled \} from "@\/lib\/actions\/archive-on-send";/);
-	assert.match(s, /await archiveOnSendEnabled\(\)/);
+	assert.match(s, /await archiveOnSendEnabled\(identity\.id\)/);
 	assert.match(s, /archiveOnSend=\{archiveOnSend\}/);
+	assert.match(s, /identityId=\{identity\.id\}/);
+	assert.ok(
+		s.indexOf("await archiveOnSendEnabled(") > s.indexOf("const [identity] = await rls("),
+		"lu apres la recherche de l'identite",
+	);
 });
 
 if (failed) {

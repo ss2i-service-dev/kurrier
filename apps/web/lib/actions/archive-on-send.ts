@@ -1,15 +1,18 @@
 "use server";
 
 import { and, eq, sql } from "drizzle-orm";
-import { db, workspaceMembers, workspaces } from "@db";
+import { db, identities, mailboxes, workspaceMembers, workspaces } from "@db";
+import { archiveOnSendFor, isGmailMailboxMetas } from "@common/sent-archive";
 import { getWorkspaceId } from "@/lib/actions/clients";
 import { isSignedIn } from "@/lib/actions/auth";
 
 // Archivage apres envoi : le fil quitte l'Inbox une fois la reponse partie (docs/plans/
-// archive-apres-envoi.md). Option par utilisateur, active par defaut, rangee dans
-// workspaces.meta.ss2iArchiveOnSend[<userId>] (cle ARCHIVE_ON_SEND_META_KEY de @common/sent-archive,
-// meme principe que rfc-style.ts). Le worker la lit apres un envoi accepte. Sans contexte ou en
-// erreur on rend true : c'est le defaut affiche. Aucun revalidatePath, aucun layout ne lit l'option.
+// archive-apres-envoi.md). Option par utilisateur ET par identite, rangee dans
+// workspaces.meta.ss2iArchiveOnSend[<userId>][<identityId>] (cle ARCHIVE_ON_SEND_META_KEY de
+// @common/sent-archive, meme principe que rfc-style.ts). Valeur absente : actif sur un compte Gmail
+// (deduit des boites de l'identite, comme le worker via archiveOnSendFor), inactif ailleurs. Le worker
+// la lit apres un envoi accepte. Sans contexte ou en erreur on rend false, comme le worker. Aucun
+// revalidatePath, aucun layout ne lit l'option.
 
 async function context() {
 	const user = await isSignedIn();
@@ -30,32 +33,47 @@ async function context() {
 	return { userId: String(user.id), workspaceId };
 }
 
-export async function archiveOnSendEnabled() {
+export async function archiveOnSendEnabled(identityId: string) {
 	try {
 		const ctx = await context();
-		if (!ctx) return true;
-		const [row] = await db
-			.select({
-				on: sql<boolean>`coalesce((${workspaces.metaData}->'ss2iArchiveOnSend'->>${ctx.userId}::text)::boolean, true)`,
-			})
+		if (!ctx) return false;
+		const [ws] = await db
+			.select({ meta: workspaces.metaData })
 			.from(workspaces)
 			.where(eq(workspaces.id, ctx.workspaceId))
 			.limit(1);
-		return row ? Boolean(row.on) : true;
+		if (!ws) return false;
+		const boxes = await db
+			.select({ meta: mailboxes.metaData })
+			.from(mailboxes)
+			.where(and(eq(mailboxes.identityId, identityId), eq(mailboxes.workspaceId, ctx.workspaceId)));
+		return archiveOnSendFor(ws.meta, ctx.userId, identityId, isGmailMailboxMetas(boxes.map((b) => b.meta)));
 	} catch {
-		return true;
+		return false;
 	}
 }
 
-export async function setArchiveOnSendEnabled(enabled: boolean) {
+export async function setArchiveOnSendEnabled(identityId: string, enabled: boolean) {
 	const ctx = await context();
 	if (!ctx) return { success: false, error: "Not authenticated" };
+	// L'identite doit appartenir au workspace de l'utilisateur : on n'ecrit jamais une cle libre.
+	const [identity] = await db
+		.select({ id: identities.id })
+		.from(identities)
+		.where(and(eq(identities.id, identityId), eq(identities.workspaceId, ctx.workspaceId)))
+		.limit(1);
+	if (!identity) return { success: false, error: "Identity not found" };
+	// Un booleen a plat [userId] (ancien format) est remplace par l'objet par identite.
 	await db.execute(sql`
 		update workspaces
 		set meta = (case when jsonb_typeof(meta) = 'object' then meta else '{}'::jsonb end) || jsonb_build_object(
 			'ss2iArchiveOnSend',
-			coalesce(meta->'ss2iArchiveOnSend', '{}'::jsonb)
-				|| jsonb_build_object(${ctx.userId}::text, ${Boolean(enabled)}::boolean)
+			(case when jsonb_typeof(meta->'ss2iArchiveOnSend') = 'object' then meta->'ss2iArchiveOnSend' else '{}'::jsonb end)
+				|| jsonb_build_object(
+					${ctx.userId}::text,
+					(case when jsonb_typeof(meta->'ss2iArchiveOnSend'->${ctx.userId}::text) = 'object' then meta->'ss2iArchiveOnSend'->${ctx.userId}::text else '{}'::jsonb end)
+						|| jsonb_build_object(${identityId}::text, ${Boolean(enabled)}::boolean)
+				)
 		)
 		where id = ${ctx.workspaceId}::uuid
 	`);

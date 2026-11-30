@@ -69,14 +69,18 @@ export async function dueFollowUps(
 // Relances pending (toutes, ou `ids`) dont le fil a recu un message depuis l'envoi : un tiers ->
 // `replied`, un message de moi d'un autre message_id -> `resent` (followUpCloseReason). Les messages
 // sont ceux du fil dans tous les dossiers du meme proprietaire ; la date est celle de la garde A
-// (date interne IMAP, sinon created_at).
-export async function answeredFollowUps(dbh: Dbh, o: { ids?: string[] } = {}): Promise<{ id: string; reason: "replied" | "resent" }[]> {
+// (date interne IMAP, sinon created_at). `state: "fired"` : meme lecture pour des relances deja
+// declenchees (move de fin d'un fil coupe en deux, imap-move.ts).
+export async function answeredFollowUps(
+	dbh: Dbh,
+	o: { ids?: string[]; state?: "pending" | "fired" } = {},
+): Promise<{ id: string; reason: "replied" | "resent" }[]> {
 	if (o.ids && !o.ids.length) return [];
 	const res = await dbh.execute(sql`
 		select f.id, f.owner_id, f.sent_message_id, f.sent_at, m.message_id, m."from", m.date, m.created_at
 		from thread_followups f
 		join messages m on m.thread_id = f.thread_id and m.owner_id = f.owner_id
-		where f.state = 'pending'
+		where f.state = ${o.state ?? "pending"}
 		${o.ids ? sql`and f.id = any(${`{${o.ids.join(",")}}`}::uuid[])` : sql``}
 		and coalesce(m.date, m.created_at) > f.sent_at
 	`);

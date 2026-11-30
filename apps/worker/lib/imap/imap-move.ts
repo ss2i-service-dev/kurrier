@@ -60,10 +60,10 @@ type MoveJob = {
 	// verrou, reponses relues apres le move. messageIds et expiresAt ignores.
 	followUp?: boolean;
 	// ss2i (archive-apres-envoi) : move de fin d'un fil relance coupe en deux par un MOVE partiel (job sans
-	// followUp, poste par moveMail) : par fil, l'envoi de la relance (la mention est reposee sur la ligne
-	// Inbox apres le move, le trigger l'efface quand le fil grossit) et le message a marquer non lu sur le
-	// serveur (mail:set-flags apres le move).
-	finish?: Array<{ threadId: string; sentAt: string; messageId: string }>;
+	// followUp, poste par moveMail) : par fil, la relance (fired) et son envoi (la mention est reposee sur la
+	// ligne Inbox apres le move, sauf reponse d'un tiers depuis ; le trigger l'efface quand le fil grossit)
+	// et le message a marquer non lu sur le serveur (mail:set-flags apres le move).
+	finish?: Array<{ threadId: string; followUpId: string; sentAt: string; messageId: string }>;
 };
 
 // Job du tick : l'echeance a change entre la verification du debut et la transaction. Tout job : un
@@ -345,10 +345,12 @@ export const moveMail = async (
 	let fired = new Map<string, { followUpId: string; messageId: string; sentAt: Date }>();
 	// ss2i (archive-apres-envoi) : fil -> relance close `moved` par ce job (move manuel depuis l'Archive).
 	let movedFollowUps = new Map<string, string>();
-	// Entrees du move de fin valides (fil du job, date lisible) ; jamais pour un job marque followUp.
+	// Entrees du move de fin valides (fil du job, relance, date lisible) ; jamais pour un job marque followUp.
 	const finishEntries = followUp
 		? []
-		: (Array.isArray(data.finish) ? data.finish : []).filter((e) => ids.includes(e?.threadId) && !isNaN(new Date(e.sentAt).getTime()));
+		: (Array.isArray(data.finish) ? data.finish : []).filter(
+				(e) => ids.includes(e?.threadId) && typeof e.followUpId === "string" && !isNaN(new Date(e.sentAt).getTime()),
+			);
 	if (moveMailTestHooks.beforeTx) await moveMailTestHooks.beforeTx();
 	const expiryChanged = await db.transaction(async (tx) => {
 		fired = new Map();
@@ -564,8 +566,16 @@ export const moveMail = async (
 			}
 		}
 		// ss2i (archive-apres-envoi) : move de fin d'un fil relance coupe en deux : la ligne Inbox a grossi (le
-		// trigger a efface la mention), elle la retrouve en dernier.
+		// trigger a efface la mention), elle la retrouve en dernier. Reponses relues ici, apres les lignes de
+		// fil, avec la lecture du retour (answeredFollowUps) : un tiers a repondu depuis l'envoi, la mention
+		// effacee par le trigger n'est pas reposee.
+		const replied = new Set(
+			(await answeredFollowUps(tx, { ids: finishEntries.map((e) => e.followUpId), state: "fired" }))
+				.filter((a) => a.reason === "replied")
+				.map((a) => a.id),
+		);
 		for (const e of finishEntries) {
+			if (replied.has(e.followUpId)) continue;
 			await tx.execute(sql`
 				update mailbox_threads set no_reply_since = ${e.sentAt}::timestamptz, updated_at = now()
 				where thread_id = ${e.threadId}::uuid and mailbox_id = ${destMailboxRow.id}::uuid
@@ -658,11 +668,11 @@ export const moveMail = async (
 				{ threadId, mailboxId: destMailboxRow.id, op: "unread", messageIds: [messageId] },
 				{ attempts: 3, backoff: { type: "exponential", delay: 1500 }, removeOnComplete: true, removeOnFail: false },
 			);
-		const finish: Array<{ threadId: string; sentAt: string; messageId: string }> = [];
+		const finish: NonNullable<MoveJob["finish"]> = [];
 		for (const [t] of ctx.followUps) {
 			const f = fired.get(t)!;
 			if (ctx.split.has(t)) {
-				finish.push({ threadId: t, sentAt: f.sentAt.toISOString(), messageId: f.messageId });
+				finish.push({ threadId: t, followUpId: f.followUpId, sentAt: f.sentAt.toISOString(), messageId: f.messageId });
 				continue;
 			}
 			try {

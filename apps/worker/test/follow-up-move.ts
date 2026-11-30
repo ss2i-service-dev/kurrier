@@ -556,6 +556,43 @@ async function main() {
 		moveMailTestHooks.enqueue = null;
 	}
 
+	console.log("# MOVE IMAP partiel puis reponse d'un tiers avant le move de fin : mention non reposee, non-lu inchange");
+	{
+		const g = await createUserFixture("fu-move-split-reply");
+		const arch = await folderOf(g, "archive", "Archive");
+		await db.insert(mailboxSync).values({ identityId: g.identity.id, mailboxId: arch.id, uidValidity: BigInt(1), lastSeenUid: 10 });
+		const a = await armed(g, arch.id, PAST, { uids: [1, 2] });
+		const imap = new FakeImap({
+			Archive: { uidNext: 11, msgs: [[1, a.firstMid], [2, a.sentMid]] },
+			Inbox: { uidNext: 50, msgs: [] },
+		});
+		const on = new Map([[g.identity.id, imap as unknown as ImapFlow]]);
+		const calls: Array<{ name: string; data: any; opts: any }> = [];
+		moveMailTestHooks.enqueue = async (name: string, data: any, opts: any) => void calls.push({ name, data, opts });
+
+		imap.moveOnly = new Set([1]);
+		const err = await run(moveMail(job([a.threadId], arch.id, g.inbox.id, { moveImap: true }), on));
+		const finish = calls.filter((c) => c.name === "mail:move");
+		assert(!!err && finish.length === 1, `MOVE partiel : move de fin mis en file (${err}) (${JSON.stringify(calls.map((c) => c.name))})`);
+
+		const placed = await ingestReply(g, { from: `Client <${CLIENT}>`, to: g.email, parent: a.sentMid, seen: false });
+		assert(placed?.threadId === a.threadId, "reponse d'un tiers rangee dans le fil coupe");
+		imap.moveOnly = null;
+		const errFinish = await run(moveMail(finish[0].data, on));
+		assert(!errFinish, `move de fin : aucune exception (${errFinish})`);
+		const line = await rowOf(a.threadId, g.inbox.id);
+		assert(
+			line?.messageCount === 3 && !(await rowOf(a.threadId, arch.id)) && line.noReplySince === null,
+			`move de fin apres une reponse : fil entier en Inbox, mention non reposee (${line?.messageCount}, ${line?.noReplySince})`,
+		);
+		const flags = calls.filter((c) => c.name === "mail:set-flags");
+		assert(
+			flags.length === 1 && flags[0].data.op === "unread" && JSON.stringify(flags[0].data.messageIds) === JSON.stringify([a.sentId]),
+			`move de fin apres une reponse : mail:set-flags unread inchange (${JSON.stringify(flags.map((c) => c.data))})`,
+		);
+		moveMailTestHooks.enqueue = null;
+	}
+
 	console.log("# move manuel depuis l'Archive, MOVE IMAP refuse : relance close moved rouverte avec le fil remis en Archive");
 	{
 		const h = await createUserFixture("fu-move-manual");

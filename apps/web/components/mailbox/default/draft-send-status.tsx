@@ -58,9 +58,22 @@ export function useSendClock(sendAt: string | null | undefined) {
 	return now;
 }
 
+// Archivage apres envoi : le worker range le fil quelques secondes apres l'envoi accepte, souvent
+// apres la fin du suivi. Deux actualisations de traine (2 s et 6 s) suivent donc la fin du suivi.
+export const SEND_TRAIL_MS = [2000, 6000];
+
+// Timers de traine en variable de module : remplaces (jamais cumules) a chaque appel, et non annules
+// au demontage du composant, sinon la traine disparaitrait avec la page qui vient de se rafraichir.
+let trailTimers: ReturnType<typeof setTimeout>[] = [];
+function trailRefresh(router: { refresh: () => void }) {
+	trailTimers.forEach(clearTimeout);
+	trailTimers = SEND_TRAIL_MS.map((ms) => setTimeout(() => router.refresh(), ms));
+}
+
 // Actualise la page (router.refresh) toutes les 3 s tant qu'un decompte ou un envoi est suivi
-// (`active`), et une fois au passage d'un envoi programme au decompte (`wakeAt`). Un envoi
-// programme ne declenche aucune actualisation periodique.
+// (`active`), puis deux fois de plus apres la fin du suivi (traine), et une fois au passage d'un
+// envoi programme au decompte (`wakeAt`). Un envoi programme ne declenche aucune actualisation
+// periodique.
 export function useSendRefresh(active: boolean, wakeAt: number | null = null) {
 	const router = useRouter();
 	const [wakes, setWakes] = useState(0);
@@ -69,7 +82,11 @@ export function useSendRefresh(active: boolean, wakeAt: number | null = null) {
 	useEffect(() => {
 		if (!active) return;
 		const t = setInterval(() => router.refresh(), SEND_REFRESH_MS);
-		return () => clearInterval(t);
+		// Passage a faux de `active` ou demontage pendant le suivi : la traine prend le relais.
+		return () => {
+			clearInterval(t);
+			trailRefresh(router);
+		};
 	}, [active, router]);
 	useEffect(() => {
 		if (wakeAt === null || firedFor.current === wakeAt) return;

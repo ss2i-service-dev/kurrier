@@ -65,6 +65,26 @@ test("k/message.tsx : un message replie porte aussi le bouton, qui le deplie", (
 	assert.match(m![1], /data-ss2i-shortcut="block-sender"[^\n]*setExpanded\(true\); setBlockTarget/);
 });
 
+// Samuel le 30/11/2026 : « il faut que ca cloture le mail aussi une fois bloque ». La fenetre sert dans
+// un mail ouvert (touche b, menu du message, proposition apres desinscription) : un blocage reussi
+// referme le fil et revient a la liste, dans les deux interfaces ; un echec laisse le mail ouvert.
+test("fenetre de blocage : un blocage reussi referme le fil ouvert", () => {
+	const r = code("components/mailbox/default/block-sender-modal.tsx");
+	const m = r.match(/const confirm = async \(\) => \{([\s\S]*?)\n\t\};/);
+	assert.ok(m, "fonction confirm");
+	const f = m![1];
+	const echec = f.indexOf("if (!res.success)");
+	const fermeture = f.indexOf("closeOpenThread()");
+	assert.ok(echec >= 0 && fermeture > echec, "fermeture apres le test d'echec, jamais sur un echec");
+	assert.ok(fermeture < f.indexOf("catch"), "fermeture dans le chemin de succes");
+	const c = r.match(/const closeOpenThread = \(\) => \{([\s\S]*?)\n\t\};/);
+	assert.ok(c, "fonction closeOpenThread");
+	assert.match(c![1], /threads[\s\S]*if \(!threadId\) return;/, "seulement depuis un fil ouvert");
+	assert.match(c![1], /setClosingThread\(/, "nouvelle interface : panneau masque tout de suite");
+	assert.match(c![1], /setActiveThread\(null\)/);
+	assert.match(c![1], /leaveThreadToList\(router, pathname\)/, "interface classique : retour a la liste");
+});
+
 if (failed) {
 	console.error(`${failed} test(s) en echec`);
 	process.exit(1);

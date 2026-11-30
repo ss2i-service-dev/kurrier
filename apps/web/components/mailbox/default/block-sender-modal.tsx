@@ -3,7 +3,9 @@
 import React, { useEffect, useState } from "react";
 import { Button, Checkbox, Modal, Text } from "@mantine/core";
 import { toast } from "sonner";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { leaveThreadToList } from "@/lib/leave-thread";
+import { setActiveThread, setClosingThread } from "@/components/k/mail-store";
 import { blockSender, countExistingFromSender } from "@/lib/actions/sender-blocks";
 import type { BlockKind } from "@common/sender-block";
 import { useK, useNouvelle } from "@/components/k/ui-context";
@@ -23,7 +25,9 @@ export default function BlockSenderModal({
 	onClose: () => void;
 }) {
 	const k = useK();
-	const pathname = usePathname();
+	const pathname = usePathname() ?? "";
+	const router = useRouter();
+	const nouvelle = useNouvelle();
 	const [trashExisting, setTrashExisting] = useState(true);
 	const [count, setCount] = useState<number | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -36,6 +40,21 @@ export default function BlockSenderModal({
 			.then(setCount)
 			.catch(() => setCount(null));
 	}, [opened, kind, value]);
+
+	// Un blocage reussi depuis un fil ouvert le referme et revient a la liste (Samuel le
+	// 30/11/2026 : « il faut que ca cloture le mail aussi une fois bloque »). Nouvelle interface :
+	// comme « Fermer » (thread-toolbar.tsx), panneau masque tout de suite puis navigation.
+	const closeOpenThread = () => {
+		const threadId = pathname.match(/\/threads\/([^/]+)/)?.[1];
+		if (!threadId) return;
+		if (nouvelle) {
+			setClosingThread(threadId);
+			setActiveThread(null);
+			router.push(pathname.replace(/\/threads\/[^/]+\/?$/, ""), { scroll: false });
+			return;
+		}
+		leaveThreadToList(router, pathname);
+	};
 
 	const confirm = async () => {
 		setBusy(true);
@@ -56,6 +75,7 @@ export default function BlockSenderModal({
 				{ position: "bottom-left" },
 			);
 			onClose();
+			closeOpenThread();
 		} catch (e: any) {
 			toast.error(e?.message ?? k("Block failed", "Échec du blocage"), { position: "bottom-left" });
 		} finally {

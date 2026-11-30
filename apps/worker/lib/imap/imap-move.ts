@@ -53,12 +53,13 @@ type MoveJob = {
 	sentArchive?: SentArchiveMark;
 };
 
-// Job du tick : l'echeance a change entre la verification du debut et la transaction.
+// Job du tick : l'echeance a change entre la verification du debut et la transaction. Tout job : un
+// autre job a deplace le fil depuis la lecture. Transaction annulee, le job recommence.
 class ExpiryChanged extends Error {}
 
-// ss2i (archive-apres-envoi) : seam de test (sent-archive-move.ts) : beforeTx juste avant la transaction
-// du deplacement, afterMessages dans la transaction entre l'update des messages et celui des lignes de
-// fil (hors transaction : il ne voit pas ses ecritures) ; toujours null hors test.
+// ss2i (archive-apres-envoi) : seam de test (sent-archive-move.ts, move-imap.ts) : beforeTx juste avant la
+// transaction du deplacement, afterMessages dans la transaction entre l'update des messages et celui des
+// lignes de fil (hors transaction : il ne voit pas ses ecritures) ; toujours null hors test.
 export const moveMailTestHooks: { beforeTx: null | (() => Promise<void>); afterMessages?: null | (() => Promise<void>) } = {
 	beforeTx: null,
 	afterMessages: null,
@@ -286,9 +287,10 @@ export const moveMail = async (
 				.from(messages)
 				.where(and(eq(messages.mailboxId, destMailboxRow.id), inArray(messages.messageId, part)));
 			// ss2i (archive-apres-envoi) : un message controle deja a l'arrivee n'est pas une copie, un autre
-			// job l'y a deplace depuis la lecture (step d'envoi et copie revenue sur le meme fil) ; le
-			// supprimer comme copie effacait le fil. Tout est annule, le rejeu trouve la source vide.
-			if (sentArchive && arrived.some((r) => controlled.has(r.id))) throw new ExpiryChanged();
+			// job l'y a deplace depuis la lecture (deux archivages du meme fil : clic web et MCP, archivage
+			// apres envoi et clic) ; le supprimer comme copie effacait le fil. Tout job : tout est annule,
+			// le rejeu relit la source (vide, ou ce qui y reste, avec ses UID).
+			if (arrived.some((r) => controlled.has(r.id))) throw new ExpiryChanged();
 			const there = new Set(arrived.map((r) => r.messageId));
 			for (const m of toMove) if (m.messageId && there.has(m.messageId)) dupIds.add(m.id);
 		}
@@ -332,17 +334,16 @@ export const moveMail = async (
 							eq(messages.mailboxId, fromMailboxId),
 						),
 			);
-		if (sentArchive) {
-			// ss2i (archive-apres-envoi) : ce qui bouge doit etre exactement ce que la garde A a juge (hors
-			// copies supprimees ci-dessus). Un message valide dans l'Inbox depuis la lecture (reponse,
-			// copie revenue) ou parti ailleurs : tout est annule et le job recommence, garde A comprise.
-			const moved = new Set((await moveRows.returning({ id: messages.id })).map((r) => r.id));
-			const want = toMove.filter((m) => !dupIds.has(m.id));
-			if (moved.size !== want.length || want.some((m) => !moved.has(m.id))) throw new ExpiryChanged();
-			if (moveMailTestHooks.afterMessages) await moveMailTestHooks.afterMessages();
-		} else {
-			await moveRows;
-		}
+		// ss2i (archive-apres-envoi) : tout ce que la lecture a controle (hors copies supprimees ci-dessus)
+		// doit bouger ici. Un message parti ailleurs ou supprime depuis (autre job du meme fil, dont la
+		// transaction tenait ces lignes) : tout est annule et le job recommence, son debut relit la source.
+		// Sinon il faisait son MOVE IMAP sur des UID perimes et remettait dans la source (revertToSource)
+		// ce que l'autre job avait bien deplace. Job sentArchive : egalite stricte, un message valide dans
+		// l'Inbox depuis la lecture (reponse, copie revenue) fait aussi recommencer, garde A comprise.
+		const moved = new Set((await moveRows.returning({ id: messages.id })).map((r) => r.id));
+		const want = toMove.filter((m) => !dupIds.has(m.id));
+		if (want.some((m) => !moved.has(m.id)) || (sentArchive && moved.size !== want.length)) throw new ExpiryChanged();
+		if (moveMailTestHooks.afterMessages) await moveMailTestHooks.afterMessages();
 
 		// ss2i (archive-duree-de-vie) : job du tick, echeance revérifiee sous verrou, apres les
 		// messages (meme ordre de verrous que l'etoile cote web : messages, puis fils). Etoile,
@@ -463,7 +464,7 @@ export const moveMail = async (
 		},
 	);
 	if (expiryChanged) {
-		if (expiryRetry >= 3) throw new Error(`[mail:move] ${rule ? "regle ou fils de nettoyage changes" : sentArchive ? "fil change (archivage apres envoi)" : "echeances changees"} pendant le job (${fromMailboxId}) : rien deplace, rejoue plus tard`);
+		if (expiryRetry >= 3) throw new Error(`[mail:move] ${rule ? "regle ou fils de nettoyage changes" : sentArchive ? "fil change (archivage apres envoi)" : data.expiry ? "echeances changees" : "fil deplace par un autre job"} pendant le job (${fromMailboxId}) : rien deplace, rejoue plus tard`);
 		return moveMail(data, imapInstances, expiryRetry + 1);
 	}
 

@@ -19,7 +19,7 @@ import { db, mailboxes, mailboxSync, mailboxThreads, messages, threads } from "@
 import { upsertMailboxThreadItem } from "@common";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { ImapFlow } from "imapflow";
-import { moveMail } from "../lib/imap/imap-move";
+import { moveMail, moveMailTestHooks } from "../lib/imap/imap-move";
 import { dueExpiredThreads } from "../lib/mail-expiry";
 import { deltaFetch } from "../lib/imap/imap-delta-fetch";
 
@@ -1024,6 +1024,147 @@ async function main() {
 		const rp = await threadRow(tp.id, archive.id);
 		assert(!!rp && rp.starred === true && rp.expiresAt === null && !(await threadRow(tp.id, trash.id)), "l) MOVE refuse : fil etoile ailleurs en Archive, etoile, echeance NULL");
 		assert(same(await expOf(tq.id, archive.id), PAST) && !(await threadRow(tq.id, trash.id)), `l) MOVE refuse : l'autre fil revient en Archive avec son echeance (${await expOf(tq.id, archive.id)})`);
+	}
+
+	// 16. Deux archivages ordinaires du meme fil (clic web et MCP, deux clics, archivage apres envoi
+	//     et clic) : le second a lu le fil avant que le premier commite. Sa transaction ouverte apres,
+	//     il prenait les messages deja deplaces pour des copies (meme Message-ID a l'arrivee) et les
+	//     supprimait : le fil disparaissait. Ouverte pendant celle du premier, il ne deplacait rien en
+	//     base et faisait quand meme son MOVE IMAP sur des UID perimes, puis remettait dans l'Inbox ce
+	//     que le premier avait archive. Il recommence et ne deplace que ce qui reste dans la source.
+	{
+		const arch = (f: Fixture, threadIds: string[], moveImap: boolean, extra: Record<string, unknown> = {}) => ({
+			...job(threadIds, f.inbox.id, moveImap),
+			op: "archive" as const,
+			...extra,
+		});
+		// Le premier job tourne en entier entre la lecture du second et sa transaction.
+		const firstInside = (run: () => Promise<void>) => {
+			moveMailTestHooks.beforeTx = async () => {
+				moveMailTestHooks.beforeTx = null;
+				await run();
+			};
+		};
+		const settle = async (p: Promise<void>): Promise<unknown> => {
+			try {
+				await p;
+				return null;
+			} catch (e) {
+				return e;
+			} finally {
+				moveMailTestHooks.beforeTx = null;
+			}
+		};
+		const where = (rows: Array<Record<string, any>>, archiveId: string, inboxId: string) =>
+			rows.map((r) => (r.mailboxId === archiveId ? "archive" : r.mailboxId === inboxId ? "inbox" : r.mailboxId)).join(",");
+		const uidsOf = (rows: Array<Record<string, any>>) => rows.map((r) => Number(r.metaData?.imap?.uid ?? 0)).sort((a, b) => a - b).join(",");
+
+		// a) base seule
+		const fd = await createUserFixture("move-conc-db");
+		const archD = await folderOf(fd, "archive", "Archive");
+		const ta = await thread(fd, fd.inbox.id, [{ mid: `<conc-a1-${Date.now()}@x>`, uid: null }, { mid: `<conc-a2-${Date.now()}@x>`, uid: null }]);
+		firstInside(() => moveMail(arch(fd, [ta.id], false), new Map()));
+		const ea = await settle(moveMail(arch(fd, [ta.id], false), new Map()));
+		const ra = await msgRows(ta.ids);
+		assert(ea === null, `16 a) base seule : le second job ne leve pas (${ea})`);
+		assert(ra.length === 2 && ra.every((r) => r.mailboxId === archD.id), `16 a) base seule : le fil survit, ses deux messages en Archive (${ra.length} : ${where(ra, archD.id, fd.inbox.id)})`);
+		assert(!!(await threadRow(ta.id, archD.id)) && !(await threadRow(ta.id, fd.inbox.id)), "16 a) base seule : une ligne Archive, plus de ligne Inbox");
+
+		// e) deux jobs lances ensemble, base seule
+		const te = await thread(fd, fd.inbox.id, [{ mid: `<conc-e1-${Date.now()}@x>`, uid: null }, { mid: `<conc-e2-${Date.now()}@x>`, uid: null }]);
+		const ee = await Promise.all([settle(moveMail(arch(fd, [te.id], false), new Map())), settle(moveMail(arch(fd, [te.id], false), new Map()))]);
+		const re = await msgRows(te.ids);
+		assert(ee.every((e) => e === null), `16 e) ensemble : aucun job ne leve (${ee})`);
+		assert(re.length === 2 && re.every((r) => r.mailboxId === archD.id) && !!(await threadRow(te.id, archD.id)) && !(await threadRow(te.id, fd.inbox.id)), `16 e) ensemble : le fil survit en Archive (${re.length} : ${where(re, archD.id, fd.inbox.id)})`);
+
+		const f = await createUserFixture("move-conc-imap");
+		const archive = await folderOf(f, "archive", "Archive");
+		await syncRow(f, f.inbox.id, 500);
+		await syncRow(f, archive.id, 0);
+
+		// b) IMAP : le premier job a deplace le fil sur le serveur et recopie ses UID d'arrivee.
+		{
+			const b1 = `<conc-b1-${Date.now()}@x>`;
+			const b2 = `<conc-b2-${Date.now()}@x>`;
+			const imap = new FakeStalwart({ INBOX: { uidNext: 101, msgs: [[90, b1], [91, b2]] }, Archive: { uidNext: 1, msgs: [] } });
+			const tb = await thread(f, f.inbox.id, [{ mid: b1, uid: 90 }, { mid: b2, uid: 91 }]);
+			firstInside(() => moveMail(arch(f, [tb.id], true), on(f, imap)));
+			const eb = await settle(moveMail(arch(f, [tb.id], true), on(f, imap)));
+			const rb = await msgRows(tb.ids);
+			assert(eb === null, `16 b) IMAP : le second job ne leve pas (${eb})`);
+			assert(rb.length === 2 && rb.every((r) => r.mailboxId === archive.id), `16 b) IMAP : le fil survit en Archive (${rb.length} : ${where(rb, archive.id, f.inbox.id)})`);
+			assert(uidsOf(rb) === "1,2", `16 b) IMAP : UID d'arrivee du premier job gardes (${uidsOf(rb)})`);
+			assert(imap.moves === 1 && imap.folders.get("INBOX")!.msgs.size === 0 && imap.folders.get("Archive")!.msgs.size === 2, `16 b) IMAP : un seul MOVE (${imap.moves})`);
+			assert(!!(await threadRow(tb.id, archive.id)) && !(await threadRow(tb.id, f.inbox.id)), "16 b) IMAP : une ligne Archive, plus de ligne Inbox");
+		}
+
+		// c) IMAP, la transaction du second ouverte pendant celle du premier, qui tient les messages ;
+		//    le serveur a deja le fil en Archive, dossier source trop gros pour prouver l'absence.
+		{
+			const c1 = `<conc-c1-${Date.now()}@x>`;
+			const c2 = `<conc-c2-${Date.now()}@x>`;
+			const imap = new FakeStalwart({ INBOX: { uidNext: 301, msgs: [[200, c1], [201, c2]] }, Archive: { uidNext: 1, msgs: [] } });
+			imap.existsOverride = 6000;
+			const tc = await thread(f, f.inbox.id, [{ mid: c1, uid: 200 }, { mid: c2, uid: 201 }]);
+			let release!: () => void;
+			const gate = new Promise<void>((r) => (release = r));
+			let held!: () => void;
+			const holding = new Promise<void>((r) => (held = r));
+			const other: { tx: Promise<void> | null } = { tx: null };
+			moveMailTestHooks.beforeTx = async () => {
+				moveMailTestHooks.beforeTx = null;
+				other.tx = db.transaction(async (tx) => {
+					for (const [i, id] of tc.ids.entries()) {
+						await tx.update(messages).set({ mailboxId: archive.id, metaData: { imap: { uid: i + 1, mailboxPath: "Archive" } } } as any).where(eq(messages.id, id));
+					}
+					await tx
+						.update(mailboxThreads)
+						.set({ mailboxId: archive.id, mailboxSlug: "archive" })
+						.where(and(eq(mailboxThreads.threadId, tc.id), eq(mailboxThreads.mailboxId, f.inbox.id)));
+					held();
+					await gate;
+				});
+				await holding;
+				const src = imap.folders.get("INBOX")!.msgs;
+				const dst = imap.folders.get("Archive")!;
+				for (const u of [200, 201]) {
+					dst.msgs.set(dst.uidNext++, src.get(u)!);
+					src.delete(u);
+				}
+			};
+			const mv = settle(moveMail(arch(f, [tc.id], true), on(f, imap)));
+			let waited = false;
+			for (let i = 0; i < 100 && !waited; i++) {
+				const [w] = await db.execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+				waited = Number((w as any)?.n) > 0;
+				if (!waited) await new Promise((r) => setTimeout(r, 50));
+			}
+			assert(waited, "16 c) le second job attend les messages tenus par le premier");
+			release();
+			await other.tx;
+			const ec = await mv;
+			const rc = await msgRows(tc.ids);
+			assert(ec === null, `16 c) transaction pendant l'autre : le second job ne leve pas (${ec})`);
+			assert(rc.length === 2 && rc.every((r) => r.mailboxId === archive.id), `16 c) transaction pendant l'autre : rien remis dans l'Inbox (${where(rc, archive.id, f.inbox.id)})`);
+			assert(uidsOf(rc) === "1,2" && imap.moves === 0, `16 c) transaction pendant l'autre : UID d'arrivee gardes, aucun MOVE sur des UID perimes (${uidsOf(rc)}, ${imap.moves})`);
+			assert(!!(await threadRow(tc.id, archive.id)) && !(await threadRow(tc.id, f.inbox.id)), "16 c) transaction pendant l'autre : une ligne Archive, plus de ligne Inbox");
+		}
+
+		// d) IMAP, le premier n'a pris qu'un message (grain du message) : le second recommence avec
+		//    l'UID relu du message reste dans la source.
+		{
+			const d1 = `<conc-d1-${Date.now()}@x>`;
+			const d2 = `<conc-d2-${Date.now()}@x>`;
+			const imap = new FakeStalwart({ INBOX: { uidNext: 501, msgs: [[400, d1], [401, d2]] }, Archive: { uidNext: 1, msgs: [] } });
+			const td = await thread(f, f.inbox.id, [{ mid: d1, uid: 400 }, { mid: d2, uid: 401 }]);
+			firstInside(() => moveMail(arch(f, [td.id], true, { messageIds: [td.ids[0]] }), on(f, imap)));
+			const ed = await settle(moveMail(arch(f, [td.id], true), on(f, imap)));
+			const rd = await msgRows(td.ids);
+			assert(ed === null, `16 d) grain du message : le second job ne leve pas (${ed})`);
+			assert(rd.length === 2 && rd.every((r) => r.mailboxId === archive.id), `16 d) grain du message : le fil survit en Archive (${rd.length} : ${where(rd, archive.id, f.inbox.id)})`);
+			assert(uidsOf(rd) === "1,2" && imap.moves === 2 && imap.folders.get("INBOX")!.msgs.size === 0, `16 d) grain du message : chaque message deplace une fois sur le serveur (${uidsOf(rd)}, ${imap.moves})`);
+			assert(!!(await threadRow(td.id, archive.id)) && !(await threadRow(td.id, f.inbox.id)), "16 d) grain du message : une ligne Archive, plus de ligne Inbox");
+		}
 	}
 }
 

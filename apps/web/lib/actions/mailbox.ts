@@ -37,6 +37,8 @@ import {
 	handleAction,
 	SearchThreadsResponse,
 } from "@schema";
+import { hiddenByPendingSend, hidesPendingSends } from "@/lib/outbox-inbox-hide";
+import { archiveOnSendEnabled } from "@/lib/actions/archive-on-send";
 import { decode } from "decode-formdata";
 import { toArray } from "@/lib/utils";
 
@@ -143,6 +145,8 @@ export const fetchMailbox = cache(
 			redirect(mailboxSlug === "inbox" ? `/w/${ws}/dashboard/mail` : `/w/${ws}/dashboard/mail/${identityPublicId}/inbox`);
 		}
 
+		// ss2i : un fil dont la reponse est en Boite d'envoi ne compte plus dans l'Inbox (lib/outbox-inbox-hide.ts).
+		const hidePendingSends = hidesPendingSends(mailboxSlug, await archiveOnSendEnabled(String(identity.id)));
 		const [messagesCountRow, sync] = await Promise.all([
 			// ss2i : nombre de fils listes (meme filtre que fetchMailboxThreads), pas de
 			// messages : la pagination en tire son nombre de pages (lib/mail-pagination.ts).
@@ -158,6 +162,7 @@ export const fetchMailbox = cache(
 								isNull(mailboxThreads.snoozedUntil),
 								lte(mailboxThreads.snoozedUntil, new Date()),
 							),
+							hidePendingSends ? hiddenByPendingSend() : undefined,
 						),
 					)
 			).then((rows) => rows[0]),
@@ -1624,6 +1629,17 @@ export const fetchMailboxThreads = async (
 		COALESCE(${mailboxThreads.unsnoozedAt}, ${mailboxThreads.lastActivityAt})
 	`;
 
+	// ss2i : un fil dont la reponse est en Boite d'envoi quitte l'Inbox des le clic sur Envoyer
+	// (lib/outbox-inbox-hide.ts), sans attendre la fin du delai d'annulation.
+	const [listIdentity] =
+		mailboxSlug === "inbox"
+			? await rls((tx) =>
+					tx.select({ id: identities.id }).from(identities).where(eq(identities.publicId, identityPublicId)).limit(1),
+				)
+			: [];
+	const hidePendingSends =
+		!!listIdentity && hidesPendingSends(mailboxSlug, await archiveOnSendEnabled(String(listIdentity.id)));
+
 	const rows = await rls((tx) =>
 		tx
 			.select({ thread: mailboxThreads })
@@ -1636,6 +1652,7 @@ export const fetchMailboxThreads = async (
 						isNull(mailboxThreads.snoozedUntil),
 						lte(mailboxThreads.snoozedUntil, now),
 					),
+					hidePendingSends ? hiddenByPendingSend() : undefined,
 				),
 			)
 			.orderBy(

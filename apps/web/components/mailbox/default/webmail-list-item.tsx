@@ -36,7 +36,7 @@ type Props = {
 };
 import { Temporal } from "@js-temporal/polyfill";
 import { useDynamicContext } from "@/hooks/use-dynamic-context";
-import { preventShiftTextSelection, toggleThreadSelection } from "@/lib/thread-selection";
+import { preventShiftTextSelection, rowClickAction, toggleThreadSelection } from "@/lib/thread-selection";
 import { ThreadDragHandle } from "@/components/mailbox/default/client-link-ui";
 import { toast } from "sonner";
 import { moveWithUndo } from "@/lib/pending-moves";
@@ -173,12 +173,22 @@ export default function WebmailListItem({
 	const isOnSnoozedPage = pathname.split("/").includes("snoozed");
 
 	// ss2i : des qu'au moins un fil est coche, on est en mode selection : un clic sur
-	// la ligne coche ou decoche au lieu d'ouvrir le fil (Maj+clic = plage).
-	const openThread = async (e?: React.MouseEvent) => {
-		if ((state?.selectedThreadIds?.size ?? 0) > 0) {
-			toggleSelection(!!e?.shiftKey);
+	// la ligne coche ou decoche au lieu d'ouvrir le fil (Maj+clic = plage), partout sur
+	// la ligne (clic du <li>) ; les elements internes arretent la propagation.
+	const openThread = async (e: React.MouseEvent) => {
+		const selectionActive = (state?.selectedThreadIds?.size ?? 0) > 0 || !!state?.allMatching;
+		const action = rowClickAction({
+			selectionActive,
+			shiftKey: e.shiftKey,
+			metaKey: e.metaKey,
+			ctrlKey: e.ctrlKey,
+		});
+		if (action === "toggle") {
+			toggleSelection(e.shiftKey);
 			return;
 		}
+		// Ctrl/Cmd+clic en mode selection : ni coche ni navigation dans cet onglet.
+		if (selectionActive) return;
 		const url = pathname.match("/dashboard/mail")
 			? `/w/${workspacePublicId}/dashboard/mail/${identityPublicId}/${activeMailbox.slug}/threads/${mailboxThreadItem.threadId}`
 			: `/mail/${identityPublicId}/${activeMailbox.slug}/threads/${mailboxThreadItem.threadId}`;
@@ -246,6 +256,7 @@ export default function WebmailListItem({
 	const { state, setState } = useDynamicContext<{
 		selectedThreadIds: Set<string>;
 		lastSelectedThreadId?: string;
+		allMatching?: boolean;
 	}>();
 
 	// ss2i : Shift+clic applique l'etat de la case cliquee a toute la plage
@@ -259,6 +270,7 @@ export default function WebmailListItem({
 		<>
 			<li
 				onMouseDown={preventShiftTextSelection}
+				onClick={openThread}
 				className={[
 					"relative group grid cursor-pointer",
 					// "grid-cols-[auto_auto_minmax(16rem,1fr)_minmax(10rem,2fr)_auto]",
@@ -313,14 +325,16 @@ export default function WebmailListItem({
 					type="button"
 					aria-label="Star"
 					className="text-muted-foreground hover:text-foreground"
-					onClick={() =>
+					onClick={(e) => {
+						// ss2i : l'etoile garde son action, le clic ne remonte pas au <li> (ouvrir ou cocher).
+						e.stopPropagation();
 						toggleStar(
 							mailboxThreadItem.threadId,
 							activeMailbox.id,
 							mailboxThreadItem.starred,
 							!!mailboxSync,
-						)
-					}
+						);
+					}}
 				>
 					{mailboxThreadItem.starred ? (
 						<IconStarFilled className={"text-yellow-400"} size={12} />
@@ -329,7 +343,7 @@ export default function WebmailListItem({
 					)}
 				</button>
 
-				<div onClick={openThread} className="truncate pr-2">
+				<div className="truncate pr-2">
 					<span className="truncate" title={allNamesTitle}>{allNames}</span>{" "}
 					{mailboxThreadItem.messageCount > 1 && (
 						<span className="text-xs text-muted-foreground font-normal">
@@ -338,10 +352,7 @@ export default function WebmailListItem({
 					)}
 				</div>
 
-				<div
-					onClick={openThread}
-					className="flex min-w-0 items-center gap-1 pr-2"
-				>
+				<div className="flex min-w-0 items-center gap-1 pr-2">
 					<LabelRowTag
 						threadId={mailboxThreadItem.threadId}
 						labelsByThreadId={labelsByThreadId}

@@ -31,6 +31,23 @@ export function toggleThreadSelection<T extends Partial<ThreadSelectionState>>(
 	return { ...(prev as T), selectedThreadIds: next, lastSelectedThreadId: id };
 }
 
+// ss2i : mode selection (Samuel le 01/12/2026). Des qu'un fil est coche (selectedThreadIds
+// non vide, ou allMatching), un clic n'importe ou sur la ligne coche ou decoche ce fil au
+// lieu de l'ouvrir ; Maj+clic = plage (toggle, Maj transmis a toggleThreadSelection). Sans
+// selection, le clic ouvre. Ctrl/Cmd+clic reste natif (nouvel onglet) : la ligne ne coche pas.
+// Les elements internes (etoile, puce client, actions de survol) arretent la propagation.
+export type RowClickAction = "open" | "toggle" | "native";
+
+export function rowClickAction(e: {
+	selectionActive: boolean;
+	shiftKey: boolean;
+	metaKey: boolean;
+	ctrlKey: boolean;
+}): RowClickAction {
+	if (e.ctrlKey || e.metaKey) return "native";
+	return e.selectionActive ? "toggle" : "open";
+}
+
 // ss2i : Maj+clic sur une ligne ne surligne plus le texte entre l'ancre et la ligne
 // cliquee (selection native du navigateur, 05/11/2026). Bloquer l'appui souris avec Maj
 // empeche la selection de texte sans empecher le clic ; sans Maj, rien ne change

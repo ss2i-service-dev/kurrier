@@ -7,13 +7,14 @@
 //      passe orderedThreadIds, sinon Maj+clic ne coche qu'une ligne (regression du
 //      05/11 : recherche, libelles, clients, orphelins) ;
 //   3) Maj+clic ne surligne pas le texte des lignes : chaque ligne de fil bloque la
-//      selection de texte native sur un appui souris avec Maj (preventShiftTextSelection).
+//      selection de texte native sur un appui souris avec Maj (preventShiftTextSelection) ;
+//   4) mode selection : un fil coche, un clic sur la ligne coche au lieu d'ouvrir (rowClickAction).
 // Lancement (depuis la racine) :
 //   node_modules/.bin/tsx apps/web/test/thread-selection.ts
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { preventShiftTextSelection, toggleThreadSelection } from "../lib/thread-selection";
+import { preventShiftTextSelection, rowClickAction, toggleThreadSelection } from "../lib/thread-selection";
 
 let failures = 0;
 const test = (label: string, fn: () => void) => {
@@ -97,11 +98,77 @@ test("appui souris sans Maj : rien n'est bloque (texte selectionnable, glisser p
 for (const rel of ["components/mailbox/default/webmail-list-item.tsx", "components/k/thread-row.tsx"]) {
 	test(`la ligne ${rel} ne surligne pas le texte au Maj+clic`, () => {
 		const src = readFileSync(join(__dirname, "..", rel), "utf8");
-		const li = src.indexOf("<li");
+		const li = src.search(/<li\s/);
 		assert.ok(li >= 0, "aucun <li> dans le composant");
 		assert.match(src.slice(li, li + 600), /onMouseDown=\{preventShiftTextSelection\}/, "onMouseDown={preventShiftTextSelection} absent du <li>");
 	});
 }
+
+// Mode selection (Samuel le 01/12/2026) : des qu'un fil est coche, un clic sur la ligne
+// coche ou decoche au lieu d'ouvrir (Maj+clic = plage) ; Ctrl/Cmd+clic reste natif.
+const base = { selectionActive: false, shiftKey: false, metaKey: false, ctrlKey: false };
+
+test("sans selection : le clic ouvre le fil", () => {
+	assert.equal(rowClickAction(base), "open");
+});
+
+test("sans selection : Maj+clic ouvre aussi le fil (comme aujourd'hui)", () => {
+	assert.equal(rowClickAction({ ...base, shiftKey: true }), "open");
+});
+
+test("avec selection : le clic coche ou decoche", () => {
+	assert.equal(rowClickAction({ ...base, selectionActive: true }), "toggle");
+});
+
+test("avec selection : Maj+clic coche la plage (toggle, Maj transmis a toggleThreadSelection)", () => {
+	assert.equal(rowClickAction({ ...base, selectionActive: true, shiftKey: true }), "toggle");
+});
+
+test("Ctrl+clic et Cmd+clic restent natifs, avec ou sans selection", () => {
+	for (const selectionActive of [false, true]) {
+		assert.equal(rowClickAction({ ...base, selectionActive, ctrlKey: true }), "native");
+		assert.equal(rowClickAction({ ...base, selectionActive, metaKey: true }), "native");
+	}
+});
+
+test("on decoche le dernier fil : le clic ouvre de nouveau", () => {
+	let s = toggleThreadSelection(undefined, "b", false, ids);
+	assert.equal(rowClickAction({ ...base, selectionActive: s.selectedThreadIds.size > 0 }), "toggle");
+	s = toggleThreadSelection(s, "b", false, ids);
+	assert.equal(rowClickAction({ ...base, selectionActive: s.selectedThreadIds.size > 0 }), "open");
+});
+
+// Cablage : chaque ligne decide du clic par rowClickAction, coche en mode selection et ne
+// navigue pas (router.push, window.location, openTab, window.open) avant d'avoir regarde
+// l'action ; la classique porte le clic sur le <li>, pas sur deux cellules seulement.
+for (const rel of ["components/mailbox/default/webmail-list-item.tsx", "components/k/thread-row.tsx"]) {
+	test(`la ligne ${rel} decide du clic par rowClickAction et ne navigue pas en mode selection`, () => {
+		const src = readFileSync(join(__dirname, "..", rel), "utf8");
+		const call = src.indexOf("rowClickAction(");
+		assert.ok(call >= 0, "rowClickAction n'est pas appelee");
+		assert.match(src, /rowClickAction\(\{[^}]*selectionActive/, "selectionActive non transmis");
+		assert.match(src, /=== "toggle"/, "l'action toggle n'est pas traitee");
+		const toggle = src.indexOf('=== "toggle"', call);
+		const nav = src.slice(call).search(/router\.push|window\.location\.href|openTab\(|window\.open\(/);
+		assert.ok(nav > toggle - call, "une navigation precede le traitement de toggle");
+		assert.match(src.slice(toggle, toggle + 200), /toggleSelection\(/, "toggle ne coche pas");
+		assert.match(src.slice(toggle, toggle + 300), /return;/, "toggle doit quitter avant toute navigation");
+	});
+}
+
+test("classique : le clic de ligne est sur le <li>, plus sur deux cellules", () => {
+	const src = readFileSync(join(__dirname, "../components/mailbox/default/webmail-list-item.tsx"), "utf8");
+	const li = src.search(/<li\s/);
+	assert.match(src.slice(li, li + 800), /onClick=\{openThread\}/, "onClick={openThread} absent du <li>");
+	assert.doesNotMatch(src.slice(li + 800), /onClick=\{openThread\}/, "une cellule porte encore son propre clic");
+});
+
+test("classique : l'etoile garde son action (stopPropagation, pas d'ouverture ni de coche)", () => {
+	const src = readFileSync(join(__dirname, "../components/mailbox/default/webmail-list-item.tsx"), "utf8");
+	const star = src.indexOf('aria-label="Star"');
+	assert.ok(star >= 0);
+	assert.match(src.slice(star, star + 500), /stopPropagation\(\)/, "l'etoile laisse remonter le clic au <li>");
+});
 
 // Cablage : chaque <WebmailListItem ...> et <KThreadRow ...> recoit orderedThreadIds.
 const webRoot = join(__dirname, "..");

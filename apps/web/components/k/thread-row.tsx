@@ -17,7 +17,7 @@ import { FetchMailboxThreadsResult } from "@/lib/actions/mailbox";
 import { FetchLabelsResult, FetchMailboxThreadLabelsResult } from "@/lib/actions/labels";
 import { IconPin, IconPinnedFilled, IconPinnedOff, IconStar, IconStarFilled } from "@tabler/icons-react";
 import { useDynamicContext } from "@/hooks/use-dynamic-context";
-import { preventShiftTextSelection, toggleThreadSelection } from "@/lib/thread-selection";
+import { preventShiftTextSelection, rowClickAction, toggleThreadSelection } from "@/lib/thread-selection";
 import { ThreadDragHandle } from "@/components/mailbox/default/client-link-ui";
 import LabelRowTag from "@/components/dashboard/labels/label-row-tag";
 import ThreadLabelHoverButtons from "@/components/dashboard/labels/thread-label-hover-buttons";
@@ -96,9 +96,10 @@ export default function KThreadRow({
 	const { state, setState } = useDynamicContext<{
 		selectedThreadIds: Set<string>;
 		lastSelectedThreadId?: string;
+		allMatching?: boolean;
 	}>();
 	const isSelected = !!state?.selectedThreadIds?.has(item.threadId);
-	const selecting = (state?.selectedThreadIds?.size ?? 0) > 0;
+	const selecting = (state?.selectedThreadIds?.size ?? 0) > 0 || !!state?.allMatching;
 
 	// Correspondants : dans Envoyes et Brouillons, les destinataires ; ailleurs, les expediteurs.
 	const outgoing = activeMailbox.kind === "sent" || isDrafts;
@@ -144,7 +145,12 @@ export default function KThreadRow({
 
 	const openThread = (e: React.MouseEvent) => {
 		// Mode selection (comme la classique) : un clic coche au lieu d'ouvrir.
-		if (selecting && e.button === 0 && !e.ctrlKey && !e.metaKey) {
+		// Decision commune aux deux interfaces (lib/thread-selection.ts) : Maj = plage,
+		// Ctrl/Cmd+clic reste natif (resolveRowOpen ci-dessous : onglet du navigateur).
+		if (
+			e.button === 0 &&
+			rowClickAction({ selectionActive: selecting, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey }) === "toggle"
+		) {
 			toggleSelection(e.shiftKey);
 			return;
 		}

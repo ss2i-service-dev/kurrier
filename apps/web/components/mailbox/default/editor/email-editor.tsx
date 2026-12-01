@@ -21,7 +21,6 @@ import {
 	FetchIdentityMailboxListResult,
 	cancelPendingSend,
 	sendMail,
-	sendPendingNow,
 	waitPendingSend,
 } from "@/lib/actions/mailbox";
 import { discardDraft, flushDraft, saveDraft } from "@/lib/actions/drafts";
@@ -552,13 +551,10 @@ const EmailEditor = forwardRef<EmailEditorHandle, Props>(
 				position: "bottom-left",
 				duration: undoMs,
 				description: t("You can still undo", "Vous pouvez encore annuler"),
+				// ss2i : « Undo » seul, en bouton principal. « Send now » etait le bouton plein colle a
+				// « Undo » en texte gris : des clics pour annuler envoyaient le mail (01/12/2026).
+				// « Envoyer maintenant » reste dans la Boite d'envoi.
 				action: {
-					label: t("Send now", "Envoyer maintenant"),
-					onClick: () => {
-						sendPendingNow(pendingSendId).then(finish);
-					},
-				},
-				cancel: {
 					label: t("Undo", "Annuler"),
 					onClick: async () => {
 						if (settled) return;

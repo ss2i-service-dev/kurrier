@@ -17,6 +17,7 @@ import { rlsClient } from "@/lib/actions/clients";
 import { isSignedIn } from "@/lib/actions/auth";
 import { isUuid } from "@/lib/authz";
 import { archiveThread, moveToFolder } from "@/lib/actions/mailbox";
+import { groupClientsByThread, type ThreadClientChip } from "@/lib/thread-client-chips";
 
 // ss2i : section « Clients » des boites pro : dossiers virtuels par societe de la CRM,
 // alimentes par le worker (table thread_clients). Les identites visibles sont resolues
@@ -234,6 +235,36 @@ export async function fetchThreadClients(threadId: string, identityPublicId: str
 		)
 		.orderBy(asc(crmCompanies.name));
 	return rows.map((r) => ({ companyId: r.companyId, name: r.name, matchedBy: r.matchedBy, crmUrl: crmCompanyUrl(env.CRM_URL, r.companyId) }));
+}
+
+const MAX_LIST_THREADS = 500;
+
+/**
+ * Clients des fils d'une liste (puce de la ligne), en une seule requete : fils -> clients, vide
+ * pour une identite non pro ou un fil sans client. Meme controle que fetchThreadClients.
+ */
+export async function fetchClientsForThreads(
+	threadIds: string[],
+	identityPublicId: string,
+): Promise<Record<string, ThreadClientChip[]>> {
+	const user = await isSignedIn();
+	if (!user) return {};
+	const ids = Array.isArray(threadIds) ? Array.from(new Set(threadIds.filter(isUuid))).slice(0, MAX_LIST_THREADS) : [];
+	if (!ids.length) return {};
+	const ident = await visibleProIdentity(identityPublicId);
+	if (!ident) return {};
+	const rows = await db
+		.select({ threadId: threadClients.threadId, companyId: threadClients.crmCompanyId, name: crmCompanies.name })
+		.from(threadClients)
+		.innerJoin(crmCompanies, eq(crmCompanies.id, threadClients.crmCompanyId))
+		.where(
+			and(
+				inArray(threadClients.threadId, ids),
+				eq(threadClients.identityId, ident.id),
+				eq(threadClients.detached, false),
+			),
+		);
+	return groupClientsByThread(rows.map((r) => ({ threadId: String(r.threadId), companyId: r.companyId, name: r.name })));
 }
 
 /**

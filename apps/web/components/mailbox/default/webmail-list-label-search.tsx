@@ -21,6 +21,7 @@ import { useLinkedThreads } from "@/lib/client-link";
 import type { SelectAllScope } from "@/lib/actions/select-all";
 import { useNouvelle } from "@/components/k/ui-context";
 import { useListReturn } from "@/lib/list-return";
+import { ThreadClientsProvider } from "@/components/mailbox/default/thread-clients-context";
 import { useListUnderThread } from "@/components/mailbox/default/list-under-thread-context";
 import KThreadListStatic, { type KStaticListProps } from "@/components/k/thread-list-static";
 
@@ -44,6 +45,8 @@ type WebListProps = {
     keepArchived?: boolean;
     // ss2i (OI 10270) : dossier « Sans client » : un fil rattache a un client en sort aussitot.
     hideLinked?: boolean;
+    // ss2i : dossier d'un client : son propre client n'est pas repete en puce sur chaque ligne.
+    hideClientId?: number;
 };
 
 // ss2i : nouvelle interface (option par utilisateur) : memes donnees, liste de la nouvelle
@@ -68,6 +71,7 @@ function ClassicWebmailListLabelSearch({
                                         totalThreads,
                                         keepArchived,
                                         hideLinked,
+                                        hideClientId,
                                     }: WebListProps) {
     const mailboxOf = (mailboxId: string) => mailboxById?.[mailboxId] ?? activeMailbox;
     // ss2i : comme webmail-list, les fils en cours de depart (corbeille, archive...)
@@ -103,6 +107,12 @@ function ClassicWebmailListLabelSearch({
                     identityPublicId,
                 }}
             >
+                {/* ss2i : puce client de chaque ligne, clients des fils charges en une requete. */}
+                <ThreadClientsProvider
+                    threadIds={orderedThreadIds}
+                    identityPublicId={identityPublicId}
+                    excludeCompanyId={hideClientId}
+                >
                 {mailboxThreads.length === 0 ? (
                     <div className="p-4 text-center text-base text-muted-foreground">
                         No messages in{" "}
@@ -154,6 +164,7 @@ function ClassicWebmailListLabelSearch({
                         </ul>
                     </div>
                 )}
+                </ThreadClientsProvider>
             </DynamicContextProvider>
         </div>
     );

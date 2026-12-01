@@ -50,6 +50,7 @@ import { LAST_VIEWED_CLASS } from "@/lib/list-return";
 import { lastSenderLabel } from "@/lib/last-sender";
 import { noReplyMention } from "@/lib/follow-up-mention";
 import { useK } from "@/components/k/ui-context";
+import { ThreadClientRowChip, useThreadClients } from "@/components/mailbox/default/thread-clients-context";
 export default function WebmailListItem({
 	mailboxThreadItem,
 	activeMailbox,
@@ -62,6 +63,7 @@ export default function WebmailListItem({
 	lastViewed = false,
 }: Props) {
 	const showSnippet = useShowSnippet();
+	const clientChip = useThreadClients(String(mailboxThreadItem.threadId));
 	function formatDateLabel(input?: string | number | Date) {
 		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 		if (!input) return "";
@@ -379,6 +381,14 @@ export default function WebmailListItem({
 						<span className="whitespace-nowrap text-xs font-normal tabular-nums text-orange-600 dark:text-orange-400">
 							{k(noReply.en, noReply.fr)}
 						</span>
+					)}
+					{/* ss2i : client CRM du fil (puce a cote de l'heure), charge une fois par liste. */}
+					{clientChip && (
+						<ThreadClientRowChip
+							chip={clientChip}
+							identityPublicId={identityPublicId}
+							workspacePublicId={workspacePublicId}
+						/>
 					)}
 					{/*<time className="whitespace-nowrap text-sm text-foreground">*/}
 					{/*	{dateLabel}*/}

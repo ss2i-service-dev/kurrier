@@ -78,6 +78,7 @@ async function ClassicClientThreadsPage({
 					globalLabels={globalLabels}
 					labelsByThreadId={labelsByThreadId}
 					keepArchived
+					hideClientId={companyId}
 				/>
 			)}
 

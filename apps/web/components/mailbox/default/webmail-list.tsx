@@ -22,6 +22,7 @@ import { useListReturn } from "@/lib/list-return";
 import { useListUnderThread } from "@/components/mailbox/default/list-under-thread-context";
 import { useSendListRefresh } from "@/components/mailbox/default/draft-send-status";
 import { inOutbox } from "@/lib/outbox-view";
+import { ThreadClientsProvider } from "@/components/mailbox/default/thread-clients-context";
 
 type WebListProps = {
 	mailboxThreadPromise: Promise<{ mailboxThreads: FetchMailboxThreadsResult, labelsByThreadId: FetchMailboxThreadLabelsResult }>;
@@ -118,6 +119,11 @@ export default function WebmailList({
 					identityPublicId,
 				}}
 			>
+				{/* ss2i : puce client de chaque ligne, clients des fils charges en une requete. */}
+				<ThreadClientsProvider
+					threadIds={mailboxThreads.map((t) => String(t.threadId))}
+					identityPublicId={identityPublicId}
+				>
 				{mailboxThreads.length === 0 ? (
 					<div className="p-4 text-center text-base text-muted-foreground">
 						No messages in{" "}
@@ -142,6 +148,7 @@ export default function WebmailList({
 						</ul>
 					</div>
 				)}
+				</ThreadClientsProvider>
 			</DynamicContextProvider>
 		</div>
 	);

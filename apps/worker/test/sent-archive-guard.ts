@@ -8,7 +8,6 @@ import {
 	SENT_ARCHIVE_COPY_MAX_AGE_MS,
 	addressedTo,
 	archiveOnSendFor,
-	isGmailMailboxMetas,
 	isThirdParty,
 	sentArchiveBlockedThreads,
 	sentArchiveJobId,
@@ -141,34 +140,46 @@ test("sentArchiveJobId : format et aucun deux-points", () => {
 });
 
 // MT8b : reglage par utilisateur et par identite, defaut Gmail.
-test("isGmailMailboxMetas : chemin [Gmail] ou special-use \\All", () => {
-	assert.equal(isGmailMailboxMetas([]), false);
-	assert.equal(isGmailMailboxMetas([null, {}, { imap: {} }]), false);
-	assert.equal(isGmailMailboxMetas([{ imap: { path: "INBOX", specialUse: null } }, { imap: { path: "Sent" } }]), false);
-	assert.equal(isGmailMailboxMetas([{ imap: { path: "INBOX" } }, { imap: { path: "[Gmail]/Sent Mail" } }]), true);
-	assert.equal(isGmailMailboxMetas([{ imap: { path: "[gmail]/Corbeille" } }]), true, "insensible a la casse");
-	assert.equal(isGmailMailboxMetas([{ imap: { path: "Tous", specialUse: "\\All" } }]), true);
-	assert.equal(isGmailMailboxMetas([{ imap: { path: "Tous", specialUse: "\\all" } }]), true);
-	assert.equal(isGmailMailboxMetas([{ imap: { path: "Archive", specialUse: "\\Archive" } }]), false);
-	assert.equal(isGmailMailboxMetas([{ imap: { path: "Mes [Gmail]" } }]), false, "prefixe seulement");
+test("archiveOnSendFor : valeur par identite, sinon actif sur toute identite (Gmail ou non)", () => {
+	const K = ARCHIVE_ON_SEND_META_KEY;
+	assert.equal(archiveOnSendFor(null, "u", "i"), true, "meta nul : actif");
+	assert.equal(archiveOnSendFor({}, "u", "i"), true, "rien d'enregistre : actif, boite pro comprise");
+	assert.equal(archiveOnSendFor({ [K]: { u: { i: false } } }, "u", "i"), false, "false enregistre bat le defaut");
+	assert.equal(archiveOnSendFor({ [K]: { u: { i: true } } }, "u", "i"), true);
+	assert.equal(archiveOnSendFor({ [K]: { u: { j: false } } }, "u", "i"), true, "autre identite sans effet");
+	assert.equal(archiveOnSendFor({ [K]: { v: { i: false } } }, "u", "i"), true, "autre utilisateur sans effet");
+	assert.equal(archiveOnSendFor({ [K]: { u: false } }, "u", "i"), false, "booleen a plat : toutes les identites");
+	assert.equal(archiveOnSendFor({ [K]: { u: { i: "non" } } }, "u", "i"), true, "valeur non booleenne ignoree");
+	assert.equal(archiveOnSendFor({ [K]: "x" }, "u", "i"), true, "cle mal formee : defaut");
+	assert.equal(archiveOnSendFor({ [K]: { u: null } }, "u", "i"), true);
 });
 
-test("archiveOnSendFor : valeur par identite, sinon defaut Gmail", () => {
-	const K = ARCHIVE_ON_SEND_META_KEY;
-	assert.equal(archiveOnSendFor(null, "u", "i", true), true, "meta nul, Gmail");
-	assert.equal(archiveOnSendFor(null, "u", "i", false), false, "meta nul, autre");
-	assert.equal(archiveOnSendFor({}, "u", "i", true), true);
-	assert.equal(archiveOnSendFor({}, "u", "i", false), false);
-	assert.equal(archiveOnSendFor({ [K]: { u: { i: false } } }, "u", "i", true), false, "false enregistre bat le defaut Gmail");
-	assert.equal(archiveOnSendFor({ [K]: { u: { i: true } } }, "u", "i", false), true, "true enregistre bat le defaut");
-	assert.equal(archiveOnSendFor({ [K]: { u: { j: false } } }, "u", "i", true), true, "autre identite sans effet");
-	assert.equal(archiveOnSendFor({ [K]: { u: { j: true } } }, "u", "i", false), false, "autre identite sans effet");
-	assert.equal(archiveOnSendFor({ [K]: { v: { i: false } } }, "u", "i", true), true, "autre utilisateur sans effet");
-	assert.equal(archiveOnSendFor({ [K]: { u: false } }, "u", "i", true), false, "booleen a plat : toutes les identites");
-	assert.equal(archiveOnSendFor({ [K]: { u: true } }, "u", "j", false), true, "booleen a plat : toutes les identites");
-	assert.equal(archiveOnSendFor({ [K]: { u: { i: "oui" } } }, "u", "i", false), false, "valeur non booleenne ignoree");
-	assert.equal(archiveOnSendFor({ [K]: "x" }, "u", "i", true), true, "cle mal formee : defaut");
-	assert.equal(archiveOnSendFor({ [K]: { u: null } }, "u", "i", true), true);
+// Samuel 01/12 : « je réponds, on archive direct ». Le message auquel on repond (et ce qui le precede)
+// est traite par la reponse, meme reste non lu (reponse preparee par le MCP, lue ailleurs) ; seul un
+// message d'un tiers arrive APRES lui garde le fil (non lu ou recu apres l'envoi).
+const answeredAt = new Date("2026-11-30T07:00:00Z");
+test("tiers non lu auquel on repond (date <= answeredAt) -> non bloque", () => {
+	assert.equal(sentArchiveBlockedThreads([msg({ id: "a", seen: false })], own, acceptedAt, answeredAt).size, 0);
+	assert.equal(
+		sentArchiveBlockedThreads([msg({ id: "a", seen: false, date: new Date("2026-11-29T07:00:00Z") })], own, acceptedAt, answeredAt).size,
+		0,
+		"plus ancien que le message repondu",
+	);
+});
+
+test("tiers non lu arrive apres le message repondu -> bloque", () => {
+	const late = msg({ id: "b", seen: false, date: new Date("2026-11-30T07:30:00Z") });
+	assert.deepEqual([...sentArchiveBlockedThreads([msg({ id: "a", seen: false }), late], own, acceptedAt, answeredAt)], ["t1"]);
+});
+
+test("tiers lu date apres acceptedAt -> bloque meme avec answeredAt", () => {
+	const after = msg({ id: "b", date: new Date("2026-11-30T08:00:05Z") });
+	assert.deepEqual([...sentArchiveBlockedThreads([after], own, acceptedAt, answeredAt)], ["t1"]);
+});
+
+test("answeredAt absent ou nul -> bras non lu inchange", () => {
+	assert.deepEqual([...sentArchiveBlockedThreads([msg({ id: "a", seen: false })], own, acceptedAt, null)], ["t1"]);
+	assert.deepEqual([...sentArchiveBlockedThreads([msg({ id: "a", seen: false })], own, acceptedAt)], ["t1"]);
 });
 
 if (failures) {

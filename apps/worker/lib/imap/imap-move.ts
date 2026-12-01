@@ -268,7 +268,8 @@ export const moveMail = async (
 
 	// ss2i (archive-apres-envoi) : garde A sur ces lignes memes, celles que la transaction doit retrouver
 	// a l'identique. Adresses de toutes les identites mail du proprietaire de l'Inbox. Un fil qui contient
-	// un message d'un tiers non lu, ou date apres l'acceptation de l'envoi, reste ; les autres partent.
+	// un message d'un tiers non lu posterieur au message repondu (answeredAt), ou date apres
+	// l'acceptation de l'envoi, reste ; les autres partent.
 	if (sentArchive) {
 		const own = await db
 			.select({ id: identities.id, value: identities.value })
@@ -276,7 +277,8 @@ export const moveMail = async (
 			.where(and(eq(identities.ownerId, srcMailbox.ownerId), eq(identities.kind, "email")));
 		const ownValues = own.map((r) => r.value);
 		const at = sentArchive.acceptedAt ? new Date(sentArchive.acceptedAt) : null;
-		const blocked = sentArchiveBlockedThreads(threadMsgs, ownValues, at && !isNaN(at.getTime()) ? at : null);
+		const ans = sentArchive.answeredAt ? new Date(sentArchive.answeredAt) : null;
+		const blocked = sentArchiveBlockedThreads(threadMsgs, ownValues, at && !isNaN(at.getTime()) ? at : null, ans && !isNaN(ans.getTime()) ? ans : null);
 		// Sa propre copie arrivee dans l'Inbox avant le move et adressee a l'identite de cette Inbox (To ou
 		// Cc : envoi a soi-meme) : le fil reste, comme la garde B le fait pour une copie qui arrive apres.
 		const inboxAddress = own.find((r) => r.id === srcMailbox.identityId)?.value;

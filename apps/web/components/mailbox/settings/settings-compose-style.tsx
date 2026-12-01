@@ -147,8 +147,8 @@ function SettingsComposeStyle({
 				className="mt-5"
 				label={k("Archive the conversation after sending a reply", "Archiver le fil après l'envoi d'une réponse")}
 				description={k(
-					"When you reply or forward, the conversation leaves the inbox for the archive once the message is sent. A new reply brings it back. A conversation holding an unread message, or a reply received in the meantime, stays in the inbox. On by default on Gmail accounts.",
-					"Quand vous répondez ou transférez, le fil quitte la boîte de réception pour l'archive une fois le message parti. Une nouvelle réponse le fait revenir. Un fil qui contient un message non lu, ou une réponse arrivée entre-temps, reste dans la boîte de réception. Activé par défaut sur les comptes Gmail.",
+					"When you reply or forward, the conversation leaves the inbox for the archive once the message is sent. A new reply brings it back. A conversation holding an unread message, or a reply received in the meantime, stays in the inbox. On by default; a conversation you replied to stays only if a newer message arrived after the one you answered.",
+					"Quand vous répondez ou transférez, le fil quitte la boîte de réception pour l'archive une fois le message parti. Une nouvelle réponse le fait revenir. Un fil qui contient un message non lu, ou une réponse arrivée entre-temps, reste dans la boîte de réception. Activé par défaut ; le message auquel vous répondez ne retient pas le fil, même resté non lu.",
 				)}
 				checked={archiveOnSend}
 				disabled={archivePending}

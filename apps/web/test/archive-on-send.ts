@@ -37,16 +37,15 @@ test("la cle litterale du fichier est ARCHIVE_ON_SEND_META_KEY (lue par archiveO
 	assert.deepEqual([...cles], [ARCHIVE_ON_SEND_META_KEY], "aucune autre cle ss2i*");
 });
 
-test("lecture : par identite, helper partage archiveOnSendFor, defaut Gmail lu dans les boites", () => {
+test("lecture : par identite, helper partage archiveOnSendFor, actif par defaut sur toute identite", () => {
 	const s = code(FILE);
 	const at = s.indexOf("export async function archiveOnSendEnabled");
 	assert.ok(at > 0, "archiveOnSendEnabled introuvable");
 	const body = s.slice(at, s.indexOf("\nexport ", at + 10));
 	assert.match(body.slice(0, 80), /\(identityId:\s*string\)/, "identityId en parametre");
 	assert.match(body, /archiveOnSendFor\(/, "helper partage du worker");
-	assert.match(body, /isGmailMailboxMetas\(/, "defaut Gmail deduit des boites en base");
-	assert.match(body, /from\(mailboxes\)/, "boites de l'identite");
-	assert.match(body, /eq\(mailboxes\.identityId,\s*identityId\)/);
+	assert.ok(!/isGmailMailboxMetas/.test(body), "plus de defaut reserve a Gmail (Samuel 01/12)");
+	assert.match(body, /archiveOnSendFor\(ws\.meta,\s*ctx\.userId,\s*identityId\)/);
 	assert.match(body, /if \(!ctx\) return false;/, "sans contexte : false");
 	assert.match(body, /catch \{\s*return false;/, "en erreur : false");
 	assert.ok(!/coalesce\(/.test(s), "plus de coalesce(..., true) : le defaut depend de l'identite");
@@ -106,8 +105,9 @@ test("reglages : le composant importe setArchiveOnSendEnabled, porte le libelle 
 	assert.match(s, /className="mt-5"[\s\S]{0,40}label=\{k\(\s*"Archive the conversation/, "second Switch en mt-5");
 	assert.match(s, /identityId: string/, "prop identityId");
 	assert.match(s, /await setArchiveOnSendEnabled\(identityId, next\)/);
-	assert.ok(s.includes("Activé par défaut sur les comptes Gmail"), "libelle francais du defaut");
-	assert.ok(s.includes("On by default on Gmail accounts"), "libelle anglais du defaut");
+	assert.ok(s.includes("Activé par défaut ; le message auquel vous répondez ne retient pas le fil"), "libelle francais du defaut");
+	assert.ok(s.includes("On by default; a conversation you replied to"), "libelle anglais du defaut");
+	assert.ok(!s.includes("Gmail accounts") && !s.includes("comptes Gmail"), "plus de defaut reserve a Gmail");
 });
 
 test("reglages : la page lit archiveOnSendEnabled(identite) et le passe au composant avec l'identite", () => {

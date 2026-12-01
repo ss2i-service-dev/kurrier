@@ -1,16 +1,16 @@
 "use server";
 
 import { and, eq, sql } from "drizzle-orm";
-import { db, identities, mailboxes, workspaceMembers, workspaces } from "@db";
-import { archiveOnSendFor, isGmailMailboxMetas } from "@common/sent-archive";
+import { db, identities, workspaceMembers, workspaces } from "@db";
+import { archiveOnSendFor } from "@common/sent-archive";
 import { getWorkspaceId } from "@/lib/actions/clients";
 import { isSignedIn } from "@/lib/actions/auth";
 
 // Archivage apres envoi : le fil quitte l'Inbox une fois la reponse partie (docs/plans/
 // archive-apres-envoi.md). Option par utilisateur ET par identite, rangee dans
 // workspaces.meta.ss2iArchiveOnSend[<userId>][<identityId>] (cle ARCHIVE_ON_SEND_META_KEY de
-// @common/sent-archive, meme principe que rfc-style.ts). Valeur absente : actif sur un compte Gmail
-// (deduit des boites de l'identite, comme le worker via archiveOnSendFor), inactif ailleurs. Le worker
+// @common/sent-archive, meme principe que rfc-style.ts). Valeur absente : actif, sur toute identite
+// (comme le worker via archiveOnSendFor). Le worker
 // la lit apres un envoi accepte. Sans contexte ou en erreur on rend false, comme le worker. Aucun
 // revalidatePath, aucun layout ne lit l'option.
 
@@ -43,11 +43,7 @@ export async function archiveOnSendEnabled(identityId: string) {
 			.where(eq(workspaces.id, ctx.workspaceId))
 			.limit(1);
 		if (!ws) return false;
-		const boxes = await db
-			.select({ meta: mailboxes.metaData })
-			.from(mailboxes)
-			.where(and(eq(mailboxes.identityId, identityId), eq(mailboxes.workspaceId, ctx.workspaceId)));
-		return archiveOnSendFor(ws.meta, ctx.userId, identityId, isGmailMailboxMetas(boxes.map((b) => b.meta)));
+		return archiveOnSendFor(ws.meta, ctx.userId, identityId);
 	} catch {
 		return false;
 	}

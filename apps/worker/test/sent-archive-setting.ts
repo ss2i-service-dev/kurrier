@@ -1,7 +1,6 @@
 // Lecture du reglage « archiver apres envoi » cote worker (lib/sent-archive.ts) : par utilisateur ET
 // par identite dans workspaces.meta.ss2iArchiveOnSend[<userId>][<identityId>] ; valeur absente -> vrai
-// pour une identite Gmail (une de ses boites a un chemin [Gmail] ou le special-use \All, lu dans
-// mailboxes.meta.imap, sans appel IMAP), faux sinon ; booleen a plat [<userId>] lu pour toutes les
+// sur toute identite, Gmail ou non (Samuel 01/12) ; booleen a plat [<userId>] lu pour toutes les
 // identites ; `false` (on ne range pas sans certitude) quand le workspace est introuvable.
 // Base de test : voir mcp-test-env.ts pour le lancement :
 //   MCP_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55434/kurrier_test \
@@ -47,22 +46,22 @@ async function main() {
 	const gmailAll = await addGmail(`ga-${Date.now()}@gmail.test`, { path: "Tous", name: "Tous", specialUse: "\\All" });
 	const on = (id: string, user = a.user.id, w = ws) => archiveOnSendEnabled(w, user, id);
 
-	// 1. Cle absente : defaut selon l'identite (Gmail oui, les autres non).
+	// 1. Cle absente : actif sur toute identite, Gmail ou non (Samuel 01/12).
 	await setMeta({});
-	assert((await on(plain)) === false, "cle absente, identite non Gmail -> false");
+	assert((await on(plain)) === true, "cle absente, identite non Gmail -> true");
 	assert((await on(gmail.id)) === true, "cle absente, chemin [Gmail] -> true");
 	assert((await on(gmailAll.id)) === true, "cle absente, special-use \\All -> true");
 
 	// 2. Valeur par identite : elle bat le defaut dans les deux sens.
-	await setMeta({ [ARCHIVE_ON_SEND_META_KEY]: { [a.user.id]: { [plain]: true, [gmail.id]: false } } });
-	assert((await on(plain)) === true, "true enregistre pour l'identite -> true");
+	await setMeta({ [ARCHIVE_ON_SEND_META_KEY]: { [a.user.id]: { [plain]: false, [gmail.id]: false } } });
+	assert((await on(plain)) === false, "false enregistre pour l'identite non Gmail -> false");
 	assert((await on(gmail.id)) === false, "false enregistre pour l'identite Gmail -> false");
-	assert((await on(gmailAll.id)) === true, "identite sans valeur : defaut Gmail");
+	assert((await on(gmailAll.id)) === true, "identite sans valeur : actif");
 
 	// 3. Le reglage d'un autre utilisateur du workspace est sans effet.
 	await setMeta({ [ARCHIVE_ON_SEND_META_KEY]: { [b.user.id]: { [gmail.id]: false, [plain]: true } } });
 	assert((await on(gmail.id)) === true, "autre utilisateur sans effet (Gmail)");
-	assert((await on(plain)) === false, "autre utilisateur sans effet (non Gmail)");
+	assert((await on(plain)) === true, "autre utilisateur sans effet (non Gmail)");
 	assert((await on(gmail.id, b.user.id)) === false, "le reglage de l'autre utilisateur, pour lui");
 
 	// 4. Ancien booleen a plat [userId] : valeur de toutes les identites.

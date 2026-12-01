@@ -1,8 +1,7 @@
 // Archivage apres envoi : lecture du reglage de l'utilisateur qui envoie pour l'identite d'envoi,
 // lu dans le meta du workspace (workspaces.meta.ss2iArchiveOnSend[<userId>][<identityId>], meme
-// rangement par utilisateur que ss2iRfcStyle). Valeur absente -> actif sur un compte Gmail (deduit
-// des boites de l'identite deja en base, sans appel IMAP), inactif ailleurs (archiveOnSendFor de
-// @common). Workspace introuvable ou lecture en erreur -> false, on ne range pas sans certitude.
+// rangement par utilisateur que ss2iRfcStyle). Valeur absente -> actif, sur toute
+// identite (archiveOnSendFor de @common). Workspace introuvable ou lecture en erreur -> false, on ne range pas sans certitude.
 // archiveAfterSend : step « archive » d'un envoi accepte (send-mail.ts).
 // rearchiveOwnCopy : garde B, sa propre copie revenue en Inbox (message-payload-parser.ts).
 // Ce fichier n'importe jamais message-payload-parser.ts (import circulaire, il sert aussi a la
@@ -11,7 +10,6 @@ import { db, draftMessages, identities, mailboxes, mailboxThreads, messages, wor
 import {
 	addressedTo,
 	archiveOnSendFor,
-	isGmailMailboxMetas,
 	SENT_ARCHIVE_COPY_MAX_AGE_MS,
 	sentArchiveBlockedThreads,
 	sentArchiveJobId,
@@ -31,15 +29,29 @@ export async function archiveOnSendEnabled(
 			.where(eq(workspaces.id, workspaceId))
 			.limit(1);
 		if (!ws) return false;
-		const boxes = await db
-			.select({ meta: mailboxes.metaData })
-			.from(mailboxes)
-			.where(eq(mailboxes.identityId, identityId));
-		return archiveOnSendFor(ws.meta, userId, identityId, isGmailMailboxMetas(boxes.map((b) => b.meta)));
+		return archiveOnSendFor(ws.meta, userId, identityId);
 	} catch (err: any) {
 		console.error("[sent-archive] archive-on-send lookup failed:", err?.message ?? err);
 		return false;
 	}
+}
+
+// Date du message auquel l'envoi repond (In-Reply-To retrouve dans le fil) : ce message, et ce qui le
+// precede, est traite par la reponse meme s'il est reste non lu. Absent (transfert, nouveau mail,
+// message repondu introuvable) : null, la garde A garde son bras « non lu » entier.
+async function answeredAtOf(threadId: string, inReplyTo: string | null | undefined): Promise<Date | null> {
+	const id = (inReplyTo ?? "").trim();
+	if (!id) return null;
+	const rows = await db
+		.select({ date: messages.date, createdAt: messages.createdAt })
+		.from(messages)
+		.where(and(eq(messages.threadId, threadId), eq(messages.messageId, id)));
+	let best: number | null = null;
+	for (const r of rows) {
+		const t = new Date((r.date ?? r.createdAt) as Date | string).getTime();
+		if (!isNaN(t) && (best === null || t > best)) best = t;
+	}
+	return best === null ? null : new Date(best);
 }
 
 type SendQueues = {
@@ -83,7 +95,11 @@ export async function archiveAfterSend(
 	if (!inbox) return "skipped";
 
 	// Le fil reel est celui du message envoye : un fil a pu etre fusionne depuis le rendu.
-	const [sent] = await db.select({ threadId: messages.threadId }).from(messages).where(eq(messages.id, messageRowId)).limit(1);
+	const [sent] = await db
+		.select({ threadId: messages.threadId, inReplyTo: messages.inReplyTo })
+		.from(messages)
+		.where(eq(messages.id, messageRowId))
+		.limit(1);
 	const threadId = sent?.threadId;
 	if (!threadId) return "skipped";
 	const [placed] = await db
@@ -97,7 +113,8 @@ export async function archiveAfterSend(
 		.select({ id: messages.id, threadId: messages.threadId, from: messages.from, seen: messages.seen, date: messages.date, createdAt: messages.createdAt })
 		.from(messages)
 		.where(and(eq(messages.threadId, threadId), eq(messages.mailboxId, inbox.id)));
-	const blocked = sentArchiveBlockedThreads(inboxMsgs, await deps.ownAddresses(inbox.ownerId), row.acceptedAt);
+	const answeredAt = await answeredAtOf(threadId, sent.inReplyTo);
+	const blocked = sentArchiveBlockedThreads(inboxMsgs, await deps.ownAddresses(inbox.ownerId), row.acceptedAt, answeredAt);
 	if (blocked.has(threadId)) {
 		console.info(`[sent-archive] ${row.id} : fil ${threadId} garde en Inbox (message d'un tiers non lu ou recu apres l'envoi)`);
 		return "kept";
@@ -111,7 +128,7 @@ export async function archiveAfterSend(
 		create: true,
 		// Ne bloque pas la file d'envoi sur la creation du dossier Archive : job retarde et rejoue.
 		wait: false,
-		sentArchive: { acceptedAt: row.acceptedAt?.toISOString() ?? null },
+		sentArchive: { acceptedAt: row.acceptedAt?.toISOString() ?? null, answeredAt: answeredAt?.toISOString() ?? null },
 		jobOpts: {
 			attempts: 3,
 			backoff: { type: "exponential", delay: 1500 },
@@ -180,7 +197,9 @@ export async function rearchiveOwnCopy(
 		.select({ id: messages.id, threadId: messages.threadId, from: messages.from, seen: messages.seen, date: messages.date, createdAt: messages.createdAt })
 		.from(messages)
 		.where(and(eq(messages.threadId, m.threadId), eq(messages.mailboxId, box.id)));
-	if (sentArchiveBlockedThreads(inboxMsgs, deps.ownAddresses, acceptedAt).has(m.threadId)) {
+	const [copy] = await db.select({ inReplyTo: messages.inReplyTo }).from(messages).where(eq(messages.id, m.id)).limit(1);
+	const answeredAt = await answeredAtOf(m.threadId, copy?.inReplyTo);
+	if (sentArchiveBlockedThreads(inboxMsgs, deps.ownAddresses, acceptedAt, answeredAt).has(m.threadId)) {
 		console.info(`[sent-archive] copie ${m.id} : fil ${m.threadId} garde en Inbox (message d'un tiers non lu ou recu apres l'envoi)`);
 		return "kept";
 	}
@@ -200,7 +219,7 @@ export async function rearchiveOwnCopy(
 		imapSynced: await inboxImapSynced(box.id),
 		queues: deps.queues,
 		create: false,
-		sentArchive: { acceptedAt: acceptedAt.toISOString() },
+		sentArchive: { acceptedAt: acceptedAt.toISOString(), answeredAt: answeredAt?.toISOString() ?? null },
 		jobOpts: {
 			attempts: 3,
 			backoff: { type: "exponential", delay: 1500 },

@@ -254,7 +254,7 @@ async function main() {
 		const t = await reply({ from: CLIENT, seen: true, date: BEFORE });
 		const setting = (v: boolean) =>
 			db.update(workspaces).set({ metaData: { [ARCHIVE_ON_SEND_META_KEY]: { [f.user.id]: { [f.identity.id]: v } } } }).where(eq(workspaces.id, f.workspace.id));
-		assert((await archiveOnSendEnabled(f.workspace.id, f.user.id, f.identity.id)) === false, "identite non Gmail sans valeur : inactif");
+		assert((await archiveOnSendEnabled(f.workspace.id, f.user.id, f.identity.id)) === true, "identite non Gmail sans valeur : actif (Samuel 01/12)");
 		const off = fakeQueues();
 		await setting(false);
 		assert((await archiveAfterSend({ row: row("ledger-set-off", rendered(t.threadId)), messageRowId: t.messageRowId }, { queues: off.queues, ownAddresses: own })) === "skipped", "reglage faux : skipped");
